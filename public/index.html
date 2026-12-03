@@ -6,6 +6,21 @@
   <title>exx.grok</title>
   <meta name="description" content="exx.grok — live national, local, political, international and X feeds with AI post drafts for @EXXAlerts.">
   <meta name="theme-color" content="#000000">
+  <script>
+    (function () {
+      var t = 'dark';
+      try {
+        t = localStorage.getItem('exx-theme');
+        if (t !== 'light' && t !== 'dark') {
+          t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+        }
+      } catch (e) { t = 'dark'; }
+      document.documentElement.setAttribute('data-theme', t);
+      document.documentElement.style.colorScheme = t;
+      var m = document.querySelector('meta[name="theme-color"]');
+      if (m) m.setAttribute('content', t === 'light' ? '#f3f5f9' : '#000000');
+    })();
+  </script>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -18,6 +33,10 @@
     <button id="clipTab" type="button" class="btn clip-tab" aria-pressed="false" aria-controls="clipView">✂ Clip</button>
     <div class="search"><input id="q" type="search" placeholder="Filter all columns  ( / )" autocomplete="off" aria-label="Filter stories"></div>
     <div class="bar-right">
+      <button type="button" id="themeToggle" class="btn btn-ghost theme-toggle" aria-label="Switch to light mode" title="Switch to light mode">
+        <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>
+      </button>
       <span id="keys" class="keys" title="Which keys are set up"></span>
       <span id="updated" class="muted small"></span>
       <button id="install" class="btn btn-ghost" hidden title="Install as a Chrome app">⤓ Install app</button>

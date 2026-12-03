@@ -532,6 +532,29 @@ let qT; $('#q').addEventListener('input', e => { if (!$('#clipView').hidden) set
 document.addEventListener('click', e => { const b = e.target.closest('.col-refresh'); if (b) { e.preventDefault(); refreshCol(b.dataset.col); } });
 $('#help').addEventListener('click', () => $('#helpDlg').showModal());
 
+// ---------- light / dark theme ----------
+function currentTheme() {
+  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+function applyTheme(theme, persist) {
+  const t = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+  document.documentElement.style.colorScheme = t;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', t === 'light' ? '#f3f5f9' : '#000000');
+  if (persist) {
+    try { localStorage.setItem('exx-theme', t); } catch { /* private mode */ }
+  }
+  const btn = $('#themeToggle');
+  if (btn) {
+    const next = t === 'light' ? 'dark' : 'light';
+    btn.setAttribute('aria-label', 'Switch to ' + next + ' mode');
+    btn.title = 'Switch to ' + next + ' mode';
+  }
+}
+applyTheme(currentTheme(), false);
+$('#themeToggle')?.addEventListener('click', () => applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true));
+
 // ---------- PWA ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 let installEvt = null;

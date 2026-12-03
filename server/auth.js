@@ -148,19 +148,44 @@ export function loginPage({ error = '', next = '/' } = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Log in · exx.grok</title>
   <meta name="theme-color" content="#000000">
+  <script>
+    (function () {
+      var t = 'dark';
+      try {
+        t = localStorage.getItem('exx-theme');
+        if (t !== 'light' && t !== 'dark') {
+          t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+        }
+      } catch (e) { t = 'dark'; }
+      document.documentElement.setAttribute('data-theme', t);
+      document.documentElement.style.colorScheme = t;
+      var m = document.querySelector('meta[name="theme-color"]');
+      if (m) m.setAttribute('content', t === 'light' ? '#f3f5f9' : '#000000');
+    })();
+  </script>
   <style>
     * { box-sizing: border-box; }
-    html, body { margin: 0; background: #000; color: #e7e9ea; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif; min-height: 100vh; }
+    :root {
+      --bg: #000; --card: #16181c; --text: #e7e9ea; --text2: #8b9196; --line: #2f3336;
+      --input-bg: #000; --input-text: #fff; --err: #fecaca; --shadow: 0 2px 12px rgb(0 0 0 / .6);
+      color-scheme: dark;
+    }
+    html[data-theme="light"] {
+      --bg: #f3f5f9; --card: #fff; --text: #0f172a; --text2: #475569; --line: #d0d7e2;
+      --input-bg: #fff; --input-text: #0f172a; --err: #9f1239; --shadow: 0 2px 10px rgb(15 23 42 / .08);
+      color-scheme: light;
+    }
+    html, body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif; min-height: 100vh; }
     body { display: grid; place-items: center; }
-    .card { width: min(400px, 92vw); background: #16181c; border: 1px solid #2f3336; border-radius: 16px; padding: 28px; box-shadow: 0 2px 12px rgb(0 0 0 / .6); }
+    .card { width: min(400px, 92vw); background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 28px; box-shadow: var(--shadow); }
     h1 { margin: 0 0 8px; font-size: 22px; letter-spacing: .4px; font-weight: 800; }
-    p { color: #8b9196; font-size: 14px; margin: 0 0 20px; line-height: 1.45; }
+    p { color: var(--text2); font-size: 14px; margin: 0 0 20px; line-height: 1.45; }
     label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
-    input[type=password] { width: 100%; padding: 10px 14px; border-radius: 999px; border: 1px solid #2f3336; background: #000; color: #fff; font: inherit; outline: none; }
+    input[type=password] { width: 100%; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--input-bg); color: var(--input-text); font: inherit; outline: none; }
     input[type=password]:focus { border-color: rgb(11 42 91); box-shadow: 0 0 0 3px rgb(11 42 91 / .3); }
     button { margin-top: 16px; width: 100%; cursor: pointer; border: 0; border-radius: 999px; padding: 10px 14px; font: inherit; font-weight: 700; background: rgb(11 42 91); color: #fff; }
     button:hover { filter: brightness(1.08); }
-    .err { background: rgb(220 38 38 / .14); border: 1px solid rgb(220 38 38 / .45); color: #fecaca; padding: 8px 12px; border-radius: 12px; font-size: 13px; margin-bottom: 14px; }
+    .err { background: rgb(220 38 38 / .14); border: 1px solid rgb(220 38 38 / .45); color: var(--err); padding: 8px 12px; border-radius: 12px; font-size: 13px; margin-bottom: 14px; }
   </style>
 </head>
 <body>
