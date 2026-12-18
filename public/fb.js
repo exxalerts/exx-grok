@@ -167,7 +167,7 @@ function countRow(headline, body) {
 function draftCard(d) {
   const gen = d.status === 'generating';
   const n = wordsOf(d.headline, d.body);
-  const el = h('article', { class: 'draft-card', 'data-draft': d.id, 'data-status': d.status },
+  const el = h('article', { class: 'draft-card', 'data-draft': d.id, 'data-status': d.status, 'data-media': draftMediaKey(d) },
     h('div', { class: 'draft-top' },
       h('span', { class: 'draft-tag' }, (d.posted ? 'POSTED' : 'DRAFT') + ' · ', h('span', { class: 'draft-ago' }, ago(d.created))),
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-fb-act': 'copy', 'data-id': d.id }, 'Copy')),
@@ -223,6 +223,10 @@ function paintCount(card) {
   row.replaceWith(countRow(head, body));
 }
 
+function draftMediaKey(d) {
+  return [(d.images || []).map(i => i.id).join(','), (d.picked || []).join(','), d.graphic?.thumb ? '1' : '0'].join('|');
+}
+
 function renderDrafts() {
   const grid = qs('#b-drafts');
   if (!grid) return;
@@ -235,8 +239,9 @@ function renderDrafts() {
   for (const d of active) {
     const el = grid.querySelector(`[data-draft="${CSS.escape(d.id)}"]`);
     const focused = el && el.contains(document.activeElement);
+    const media = draftMediaKey(d);
     if (!el) grid.append(draftCard(d));
-    else if (el.dataset.status !== d.status && !focused) el.replaceWith(draftCard(d));
+    else if ((el.dataset.status !== d.status || el.dataset.media !== media) && !focused) el.replaceWith(draftCard(d));
     else if (!focused && el.dataset.status === 'ready' && d.status === 'ready') {
       const agoEl = el.querySelector('.draft-ago');
       if (agoEl) agoEl.textContent = ago(d.created);
