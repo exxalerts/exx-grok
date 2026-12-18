@@ -611,7 +611,7 @@ html[data-theme="light"] .post-drafts { background: #e7f6ee; }
 .draft-card > .btn { align-self: flex-start; }
 .draft-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .draft-tag { font-size: 11px; font-weight: 800; letter-spacing: .04em; color: var(--text3); }
-.draft-headline, .draft-body, .draft-note, .src-box, .link-field { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--input-bg); color: var(--text); padding: 8px 10px; }
+.draft-headline, .draft-body, .src-box, .link-field { width: 100%; border-radius: 10px; border: 1px solid var(--line); background: var(--input-bg); color: var(--text); padding: 8px 10px; }
 .draft-headline { font-weight: 800; font-size: 16px; line-height: 1.3; resize: vertical; min-height: 46px; }
 .draft-body { min-height: 140px; max-height: 180px; overflow: auto; resize: vertical; line-height: 1.45; }
 .word-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text3); }

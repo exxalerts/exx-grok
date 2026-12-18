@@ -460,6 +460,12 @@ async function route(req, res) {
       try { return json(res, 200, { draft: FB.createFromStory((await readJson(req)).id) }); }
       catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
+    if (p === '/api/fb/from-news' && req.method === 'POST') {
+      try {
+        const b = await readJson(req);
+        return json(res, 200, { draft: FB.createFromNews(b.item || b) });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
     if (p === '/api/fb/from-x' && req.method === 'POST') {
       try { return json(res, 200, { draft: await FB.createFromX(await readJson(req)) }); }
       catch (e) { return json(res, e.code || 400, { error: e.message }); }
