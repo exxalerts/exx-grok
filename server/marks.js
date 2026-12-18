@@ -8,9 +8,59 @@ import path from 'node:path';
 
 const KEY = 'exx:posted';
 const KEEP_MS = 14 * 864e5; // marks older than 2 weeks are dropped
-const marks = new Map(); // id -> { at, title }
+export const ACCOUNTS = ['APN', 'TP', 'CR', 'CK'];
+const ACCOUNT_SET = new Set(ACCOUNTS);
+const marks = new Map(); // id -> { at, title, accounts: { APN: ts, ... }, legacy?: true }
 let file = '', url = process.env.REDIS_URL || process.env.KEY_VALUE_URL || '';
 export const backend = () => (url ? 'keyvalue' : 'file');
+export const isAccount = a => ACCOUNT_SET.has(String(a || '').toUpperCase());
+
+function accountList(accounts) {
+  return ACCOUNTS.filter(a => accounts && accounts[a]);
+}
+
+// Accept current { at, title, accounts }, older { at, title }, a lone account field,
+// and a few other shapes that may already be in Redis. Never throw.
+export function normalizeMark(raw) {
+  let v = raw;
+  if (typeof v === 'string') {
+    try { v = JSON.parse(v); } catch { return null; }
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const at = Number(v.at) || Date.now();
+  const title = String(v.title || '').slice(0, 300);
+  const accounts = {};
+  const take = (name, ts) => {
+    const acct = String(name || '').toUpperCase();
+    if (!ACCOUNT_SET.has(acct)) return;
+    accounts[acct] = Number(ts) || at;
+  };
+  if (v.accounts && typeof v.accounts === 'object' && !Array.isArray(v.accounts)) {
+    for (const [k, ts] of Object.entries(v.accounts)) take(k, ts === true ? at : ts);
+  } else if (Array.isArray(v.accounts)) {
+    for (const k of v.accounts) take(k, at);
+  } else if (typeof v.accounts === 'string') {
+    for (const k of v.accounts.split(/[,\s]+/)) take(k, at);
+  }
+  if (v.account) take(v.account, at);
+  if (Array.isArray(v.postedAccounts)) for (const k of v.postedAccounts) take(k, at);
+  const list = accountList(accounts);
+  const legacy = !list.length;
+  return { at, title, accounts, legacy, postedAccounts: list };
+}
+
+function packMark(v) {
+  const n = normalizeMark(v);
+  if (!n) return null;
+  const out = { at: n.at, title: n.title };
+  if (!n.legacy) out.accounts = n.accounts;
+  return out;
+}
+
+function loadEntry(id, raw) {
+  const n = normalizeMark(raw);
+  if (n) marks.set(String(id), n);
+}
 
 // ---- tiny RESP client (one connection, commands queued in order) ----
 let sock = null, buf = Buffer.alloc(0), waiting = [];
@@ -49,31 +99,82 @@ async function cmd(args) {
 }
 
 // ---- store ----
-function saveFile() { try { fs.writeFileSync(file, JSON.stringify(Object.fromEntries(marks))); } catch { /* best effort */ } }
+function saveFile() {
+  try {
+    const out = {};
+    for (const [k, v] of marks) { const packed = packMark(v); if (packed) out[k] = packed; }
+    fs.writeFileSync(file, JSON.stringify(out));
+  } catch { /* best effort */ }
+}
+async function persist(id, value) {
+  if (!url) return;
+  if (value) await cmd(['HSET', KEY, id, JSON.stringify(packMark(value))]);
+  else await cmd(['HDEL', KEY, id]);
+}
 export async function init(dataDir) {
   file = path.join(dataDir, 'posted.json');
-  try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')))) marks.set(k, v); } catch { /* none yet */ }
+  try {
+    for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')))) loadEntry(k, v);
+  } catch { /* none yet */ }
   if (!url) return;
   try {
     const all = await cmd(['HGETALL', KEY]);
-    for (let i = 0; i + 1 < (all || []).length; i += 2) { try { marks.set(all[i], JSON.parse(all[i + 1])); } catch { /* skip */ } }
+    for (let i = 0; i + 1 < (all || []).length; i += 2) loadEntry(all[i], all[i + 1]);
     console.log(`posted marks: ${marks.size} loaded from Key Value`);
   } catch (e) { console.warn('posted marks: Key Value unavailable, using local file:', e.message); }
 }
 export async function list() {
   if (url) { // pick up marks other instances or restarts wrote
-    try { const all = await cmd(['HGETALL', KEY]); marks.clear(); for (let i = 0; i + 1 < (all || []).length; i += 2) { try { marks.set(all[i], JSON.parse(all[i + 1])); } catch { /* skip */ } } } catch { /* serve memory */ }
+    try {
+      const all = await cmd(['HGETALL', KEY]);
+      marks.clear();
+      for (let i = 0; i + 1 < (all || []).length; i += 2) loadEntry(all[i], all[i + 1]);
+    } catch { /* serve memory */ }
   }
   const now = Date.now();
-  for (const [k, v] of marks) if (now - (v.at || 0) > KEEP_MS) { marks.delete(k); if (url) cmd(['HDEL', KEY, k]).catch(() => {}); }
+  for (const [k, v] of marks) {
+    const n = normalizeMark(v);
+    if (!n || now - (n.at || 0) > KEEP_MS) { marks.delete(k); if (url) cmd(['HDEL', KEY, k]).catch(() => {}); }
+    else marks.set(k, n);
+  }
   return Object.fromEntries(marks);
 }
-export async function set(id, posted, title = '') {
+export async function set(id, posted, title = '', account = '') {
   id = String(id).slice(0, 300); title = String(title || '').slice(0, 300);
-  if (posted) { const v = { at: Date.now(), title }; marks.set(id, v); if (url) await cmd(['HSET', KEY, id, JSON.stringify(v)]); }
-  else { marks.delete(id); if (url) await cmd(['HDEL', KEY, id]); }
+  const acct = account ? String(account).toUpperCase() : '';
+  if (acct && !ACCOUNT_SET.has(acct)) throw Object.assign(new Error('account must be APN, TP, CR, or CK'), { code: 400 });
+  const prev = normalizeMark(marks.get(id)) || { at: Date.now(), title, accounts: {}, legacy: true, postedAccounts: [] };
+  if (title) prev.title = title;
+  if (acct) {
+    const accounts = { ...(prev.accounts || {}) };
+    if (posted) accounts[acct] = Date.now();
+    else delete accounts[acct];
+    const list = accountList(accounts);
+    if (!list.length) {
+      marks.delete(id);
+      await persist(id, null);
+      saveFile();
+      return null;
+    }
+    const v = { at: Date.now(), title: prev.title || title, accounts, legacy: false, postedAccounts: list };
+    marks.set(id, v);
+    await persist(id, v);
+    saveFile();
+    return v;
+  }
+  if (posted) {
+    const v = prev.legacy || !accountList(prev.accounts).length
+      ? { at: Date.now(), title: prev.title || title, accounts: {}, legacy: true, postedAccounts: [] }
+      : { ...prev, at: Date.now(), title: prev.title || title };
+    marks.set(id, v);
+    await persist(id, v);
+    saveFile();
+    return v;
+  }
+  marks.delete(id);
+  await persist(id, null);
   saveFile();
-  return marks.get(id) || null;
+  return null;
 }
 
 export async function kvGet(key) {

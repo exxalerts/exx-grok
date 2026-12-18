@@ -1,5 +1,5 @@
 // American Patriot News drafts, Facebook column, and the sheet-backed X lists.
-import { api, toast } from './app.js';
+import { api, toast, postedBtn, paintAllPosted, POSTED_ACCOUNTS } from './app.js';
 
 const qs = s => document.querySelector(s);
 const S = { stories: [], drafts: [], sheet: null, fb: null, q: '' };
@@ -71,20 +71,39 @@ function armPoll() {
   armPoll._t = setTimeout(() => { loadFb().catch(() => {}); }, hot ? 1500 : 20000);
 }
 
+function draftPostedAccounts(d) {
+  const have = [];
+  const add = a => { const u = String(a || '').toUpperCase(); if (POSTED_ACCOUNTS.includes(u) && !have.includes(u)) have.push(u); };
+  if (Array.isArray(d?.posted?.accounts)) d.posted.accounts.forEach(add);
+  if (Array.isArray(d?.posted?.postedAccounts)) d.posted.postedAccounts.forEach(add);
+  add(d?.posted?.account);
+  return POSTED_ACCOUNTS.filter(a => have.includes(a));
+}
+function postedAccountsForStory(story) {
+  const have = new Set();
+  for (const d of S.drafts) {
+    if (!d?.posted) continue;
+    if (d.storyId === story.id || (story.url && d.source?.url === story.url)) draftPostedAccounts(d).forEach(a => have.add(a));
+  }
+  return POSTED_ACCOUNTS.filter(a => have.has(a));
+}
 function sheetCard(item) {
   const top = item.rank <= 3;
-  return h('article', { class: 'card x-sheet-card', style: { '--tone': '100 116 139' } },
+  item.postedAccounts = postedAccountsForStory({ id: item.id, url: item.url, title: item.title });
+  return h('article', { class: 'card x-sheet-card', 'data-id': item.id, style: { '--tone': '100 116 139' } },
     h('div', { class: 'meta' },
       h('span', { class: 'sheet-rank' + (top ? ' top' : ''), title: 'Rank ' + item.rank }, String(item.rank)),
       h('span', { class: 'pill', style: { '--c': '100 116 139' } }, item.account || 'X'),
-      h('span', {}, item.dateText || '')),
+      h('span', {}, item.dateText || ''),
+      h('span', { class: 'posted-marks', hidden: true })),
     h('a', { class: 'x-text', href: item.url, target: '_blank', rel: 'noreferrer' }, item.title),
     h('div', { class: 'stats', style: { marginTop: '8px' } },
       h('span', { class: 'stat', title: (item.impressions || '') + ' impressions' }, h('b', {}, item.impressionsCompact || item.impressions || '0'), ' impressions'),
       h('span', { class: 'stat', title: (item.likes || '') + ' likes' }, h('b', {}, item.likesCompact || item.likes || '0'), ' likes')),
     h('div', { class: 'links x-card-links' },
       h('a', { href: item.url, target: '_blank', rel: 'noreferrer' }, 'View on X'),
-      h('button', { type: 'button', class: 'btn start-post', 'data-fb-act': 'x', 'data-url': item.url }, 'Start post')));
+      h('button', { type: 'button', class: 'btn start-post', 'data-fb-act': 'x', 'data-url': item.url }, 'Start post'),
+      postedBtn(item)));
 }
 
 function renderSheet() {
@@ -101,24 +120,28 @@ function renderSheet() {
     if (!body) continue;
     body.replaceChildren(...(items.length ? items.map(sheetCard) : [h('div', { class: 'empty' }, S.q || window.__exx?.q ? 'No posts match your filter.' : 'No rows from the sheet yet.')]));
   }
+  paintAllPosted();
 }
 
 function storyCard(s) {
   const open = S.drafts.find(d => d.storyId === s.id && !d.posted);
+  s.postedAccounts = postedAccountsForStory(s);
   return h('article', { class: 'card', 'data-id': s.id, style: { '--tone': '21 128 61' } },
     s.image ? h('div', { class: 'pic' }, h('img', { alt: '', src: imgSrc(s.image) })) : null,
     h('div', { class: 'meta' },
       h('span', { class: 'pill', style: { '--c': '21 128 61' } }, s.src || 'Link'),
       h('span', {}, ago(s.ts || s.added)),
       s.tag ? h('span', {}, '· ' + (TAGS[s.tag] || s.tag)) : null,
-      s.who ? h('span', {}, '· ' + s.who) : null),
+      s.who ? h('span', {}, '· ' + s.who) : null,
+      h('span', { class: 'posted-marks', hidden: true })),
     h('div', { class: 'title' }, s.title),
     s.summary ? h('div', { class: 'sum' }, s.summary) : null,
     h('div', { class: 'links' }, h('a', { href: s.url, target: '_blank', rel: 'noreferrer' }, 'Open source')),
     h('div', { class: 'actions' },
       open
         ? h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'open', 'data-id': open.id }, 'Open draft')
-        : h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'story', 'data-id': s.id }, 'Generate FB Post')));
+        : h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'story', 'data-id': s.id }, 'Generate FB Post'),
+      postedBtn(s)));
 }
 
 function renderStories() {
@@ -130,6 +153,7 @@ function renderStories() {
   if (msg) msg.textContent = S.fb?.error ? S.fb.error : (S.fb?.status || '');
   body.replaceChildren(...(items.length ? items.map(storyCard) : [h('div', { class: 'empty' }, 'No Facebook stories yet. Refresh, or add one with Link.')]));
   for (const img of body.querySelectorAll('.pic img')) img.addEventListener('error', () => img.parentElement.remove());
+  paintAllPosted();
 }
 
 function countRow(headline, body) {
@@ -301,15 +325,21 @@ async function copyDraft(id, btn) {
   setTimeout(() => { btn.textContent = old; btn.classList.remove('copied'); }, 1200);
 }
 
-function askAccount() {
+const ACCT_STYLE = {
+  APN: { background: '#15803d', color: '#fff' },
+  TP: { background: '#dc2626', color: '#fff' },
+  CR: { background: '#c2410c', color: '#fff' },
+  CK: { background: '#2563eb', color: '#fff' },
+};
+function askAccount(already = []) {
   return new Promise(resolve => {
     const dlg = h('dialog', { class: 'dlg' },
       h('div', { class: 'dlg-inner' },
         h('h3', {}, 'Which account posted this?'),
         h('div', { class: 'acct-row', style: { marginTop: '12px' } },
-          h('button', { type: 'button', class: 'btn', 'data-acct': 'APN', style: { background: '#15803d', color: '#fff' } }, 'APN'),
-          h('button', { type: 'button', class: 'btn', 'data-acct': 'TP', style: { background: '#dc2626', color: '#fff' } }, 'TP'),
-          h('button', { type: 'button', class: 'btn', 'data-acct': 'CK', style: { background: '#2563eb', color: '#fff' } }, 'CK')),
+          ...POSTED_ACCOUNTS.map(a => h('button', {
+            type: 'button', class: 'btn' + (already.includes(a) ? ' on' : ''), 'data-acct': a, style: ACCT_STYLE[a],
+          }, (already.includes(a) ? '✓ ' : '') + a))),
         h('div', { class: 'dlg-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-acct': '' }, 'Cancel'))));
     dlg.addEventListener('click', e => {
       const b = e.target.closest('[data-acct]');
@@ -327,7 +357,7 @@ function openPosted(d) {
   const dlg = h('dialog', { class: 'dlg' },
     h('div', { class: 'dlg-inner' },
       h('h3', {}, d.headline || d.source?.title || 'Posted'),
-      h('p', { class: 'small' }, h('b', { class: 'acct-' + (d.posted?.account || 'APN') }, d.posted?.account || 'APN'), ' · ' + new Date(d.posted.at).toLocaleString()),
+      h('p', { class: 'small posted-marks' }, ...draftPostedAccounts(d).map(a => h('span', { class: 'posted-badge', 'data-acct': a }, h('span', { class: 'tick' }, '✓'), ' ' + a)), ' · ' + new Date(d.posted.at).toLocaleString()),
       d.graphic?.thumb ? h('img', { src: d.graphic.thumb, alt: '', style: { width: '144px', borderRadius: '8px' } }) : null,
       h('pre', { class: 'pub-text' }, [d.headline, d.body].filter(Boolean).join('\n\n')),
       d.source?.url ? h('a', { href: d.source.url, target: '_blank', rel: 'noreferrer' }, 'Open source') : null,
@@ -359,7 +389,7 @@ function renderPostedPanel() {
   const items = S.drafts.filter(d => d.posted).sort((a, b) => b.posted.at - a.posted.at);
   if (!items.length) { panel.replaceChildren(h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, 'Nothing posted yet.')); return; }
   panel.replaceChildren(...items.slice(0, 24).map(d => h('button', { type: 'button', class: 'posted-sq', 'data-fb-act': 'posted-open', 'data-id': d.id },
-    h('b', { class: 'acct-' + d.posted.account }, d.posted.account),
+    h('b', {}, draftPostedAccounts(d).map(a => '✓ ' + a).join('  ') || '✓ Posted'),
     h('span', {}, new Date(d.posted.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })))));
 }
 
@@ -709,10 +739,14 @@ document.addEventListener('click', async e => {
       else if (act === 'save') await saveDraft(id);
       else if (act === 'regen') { const r = await api('/api/fb/drafts/regenerate', { method: 'POST', body: { id } }); upsert(r.draft); }
       else if (act === 'posted') {
-        const acct = await askAccount();
+        const draft = draftById(id);
+        const already = draftPostedAccounts(draft);
+        const acct = await askAccount(already);
         if (!acct) return;
-        const r = await api('/api/fb/drafts/posted', { method: 'POST', body: { id, posted: true, account: acct } });
-        upsert(r.draft); renderPostedBtn(); toast('Marked posted');
+        const posted = !already.includes(acct);
+        const r = await api('/api/fb/drafts/posted', { method: 'POST', body: { id, posted, account: acct } });
+        upsert(r.draft); renderPostedBtn(); renderStories(); renderSheet();
+        toast(posted ? 'Marked posted to ' + acct : 'Unmarked ' + acct);
       } else if (act === 'delete') {
         await api('/api/fb/drafts/delete', { method: 'POST', body: { id } });
         S.drafts = S.drafts.filter(d => d.id !== id);
