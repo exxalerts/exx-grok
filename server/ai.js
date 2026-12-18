@@ -36,7 +36,12 @@ function parseJson(s) {
 }
 
 const SYSTEM = `You write X posts for @EXXAlerts, a fast-breaking news account with ~600K followers.
+Write tight, sharp, and concrete. Cut filler. Keep every real name, age, exact figure, and vivid detail.
 ${STYLE_FINDINGS}`;
+
+const OPENER = /^(ALERT|NEW|BREAKING|UPDATE):/;
+const HYPE = /\b(shocking|unbelievable|insane|crazy|horrifying|you won't believe|must see|jaw-dropping)\b/i;
+const BLAND_LEAD = /^(Police|Authorities|Officials|Investigators|Prosecutors|Deputies|Sheriffs?) (say|said|says|announced|have|has|confirmed|reported)\b/i;
 
 // ---- Post cleanup and headline-reuse check ----
 const EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}\u{2B00}-\u{2BFF}]/gu;
@@ -45,7 +50,7 @@ export function cleanPost(text, mode) {
   if (/^["“]/.test(t) && /["”]$/.test(t)) t = t.slice(1, -1).trim(); // only unwrap a fully quoted reply
   t = t.replace(/^(short|long) post:\s*/i, '');
   t = t.replace(EMOJI, '').replace(/(^|\s)#[\p{L}\d_]+/gu, '$1').replace(/https?:\/\/\S+/g, '').replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').trim();
-  if (!/^(ALERT|NEW|BREAKING|UPDATE):/.test(t)) t = 'ALERT: ' + t.replace(/^[A-Z]{3,12}:\s*/, '');
+  if (!OPENER.test(t)) t = 'ALERT: ' + t.replace(/^[A-Z]{3,12}:\s*/, '');
   for (const [re, to] of CENSOR) t = t.replace(re, to);
   if (mode === 'short') t = t.replace(/\s*\n+\s*/g, ' ');
   else {
@@ -93,7 +98,9 @@ export function polish(t, mode) {
     x = x.replace(clock, (m, off, all) => { const rest = all.slice(off + m.length); return /\.$/.test(m) && (rest === '' || (/^\s+[A-Z“"]/.test(rest) && !/^\s+(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|morning|afternoon|evening|night)\b/.test(rest))) ? '.' : ''; });
     // "said," not "stated," before a quote.
     x = x.replace(/\bstated\b(?=[^.“"]{0,60}[,:]\s*$)/g, 'said');
-    return x.replace(/ {2,}/g, ' ').replace(/ ([,.])/g, '$1');
+    x = x.replace(/!+/g, '.');
+    x = x.replace(/^(?:It is (?:important|worth) (?:to note|noting) that |It should be noted that |According to reports,?\s+|In a shocking turn of events,?\s+)/i, '');
+    return x.replace(/ {2,}/g, ' ').replace(/ ,/g, ',').replace(/ \.(?!\d)/g, '.');
   };
   const paras = t.split(/\n\n/);
   let out = paras.map(p => outsideQuotes(p, fix));
@@ -120,7 +127,70 @@ export function headlineOverlap(post, headline) {
   return longest; // longest run of consecutive headline words reused
 }
 
-function material(item, art) {
+export function headlineNeedsWork(headline, sourceTitle = '') {
+  const raw = String(headline || '').trim();
+  const body = raw.replace(OPENER, '').trim();
+  const wc = body.split(/\s+/).filter(Boolean).length;
+  if (!OPENER.test(raw) || wc < 8 || wc > 24) return true;
+  if (/[!?]/.test(body) || HYPE.test(body) || BLAND_LEAD.test(body)) return true;
+  if (sourceTitle && headlineOverlap(raw, sourceTitle) >= 5) return true;
+  return false;
+}
+
+const digits = t => [...String(t).matchAll(/\d[\d,]*(?:\.\d+)?/g)].map(m => m[0].replace(/,/g, ''));
+const quoted = t => [...String(t).matchAll(/[“"]([^”"\n]{10,})[”"]/g)].map(m => m[1].replace(/\s+/g, ' ').trim().toLowerCase());
+const agesIn = t => [...String(t).matchAll(/\b(\d{1,3})-year-old\b|\b[A-Z][a-z]+(?:\s+[A-Z][a-z'.-]+)+,\s*(\d{1,3}),/g)].map(m => m[1] || m[2]);
+const fullNames = t => [...String(t).matchAll(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z'.-]+)+\b/g)].map(m => m[0]);
+function bodyText(t, mode) {
+  if (mode === 'short') return String(t || '');
+  const parts = String(t || '').split(/\n\n/);
+  return parts.slice(1).join('\n\n') || String(t || '');
+}
+const keyFigures = t => {
+  const src = String(t || '');
+  return [
+    ...[...src.matchAll(/\$\d[\d,]*(?:\.\d+)?/g)].map(m => m[0].replace(/[$,]/g, '')),
+    ...[...src.matchAll(/\b(?:19|20)\d{2}\b/g)].map(m => m[0]),
+    ...[...src.matchAll(/\b\d{3,}\b/g)].map(m => m[0]),
+    ...[...src.matchAll(/\b(\d[\d,]*)\s*(?:years?|months?|kids|children|men|women|people|feet|MPH|mph)\b/gi)].map(m => m[1].replace(/,/g, '')),
+  ];
+};
+// Copyedit must keep every figure. Tighten may drop procedural counts, but names, ages, quotes, and story figures stay.
+export function factsSurvive(before, after, mode = 'long', { strictDigits = true } = {}) {
+  const src = String(before || ''), out = String(after || '');
+  if (!out) return false;
+  const afterDigits = new Set(digits(out));
+  const need = strictDigits ? digits(src) : keyFigures(src);
+  if (need.some(n => n && !afterDigits.has(n) && !out.replace(/,/g, '').includes(n))) return false;
+  const afterAges = new Set(agesIn(out));
+  if (agesIn(src).some(a => !afterAges.has(a) && !afterDigits.has(a))) return false;
+  const hay = out.toLowerCase();
+  if (quoted(src).some(q => !hay.includes(q.slice(0, 48)))) return false;
+  const body = bodyText(src, mode);
+  if (fullNames(body).some(n => !out.includes(n) && !out.includes(n.split(' ').slice(-1)[0]))) return false;
+  return true;
+}
+
+export function assemblePostPrompt(item, mode, art, { instructions = '' } = {}) {
+  const isShort = mode === 'short';
+  const outlet = (item.kind === 'x' || item.kind === 'trend' || /\.(com|org|net|tv|news)$/i.test(item.src || '')) ? '' : item.src; // never credit a bare website name
+  return [
+    isShort ? RULES_SHORT : RULES_LONG,
+    '',
+    isShort ? 'Examples of real high-performing @EXXAlerts short posts:\n' + shortExamplesFor(item).map(s => '- ' + s).join('\n')
+      : 'Real @EXXAlerts long posts. Match their voice, rhythm, and paragraph shape. Keep the same concrete detail, but write tighter: about 450-750 characters, headline plus 4-6 one-sentence paragraphs. Never copy their facts, and follow the rules above where an example differs (e.g. exact dates, a city in the headline):\n\n' + examplesFor(item).join('\n\n---\n\n'),
+    '',
+    'MATERIAL:', material(item, art),
+    '',
+    outlet ? (isShort ? `Source outlet (credit it at the end only if the claim is surprising or exclusive): ${outlet}` : `Source outlet: ${outlet}. Do not mention the outlet or any website in the post; name the agencies, officials or documents that said things instead.`) : (item.kind === 'x' ? 'This came from another X account: do not cite that account by @handle.' : 'Do not credit any outlet or website.'),
+    art?.newsroomNote ? 'Context: this is a factual news report about a public criminal case (charges, trial, sentencing) as published by police, courts or the Department of Justice. Report it the way a newspaper would: plain, clinical wording, no graphic description, explicit words asterisked.' : '',
+    instructions ? `Extra instructions from the editor: ${instructions}` : '',
+    '',
+    `Write ONE ${isShort ? 'short' : 'long'} post. Output only the post text, nothing else.`,
+  ].join('\n');
+}
+
+export function material(item, art) {
   const lines = [`Source: ${item.src}${item.kind === 'x' ? ' (an X account, not a news outlet)' : item.kind === 'trend' ? ' (a trending topic, not a finished news article)' : ''}`, `Headline: ${item.title}`];
   if (item.summary) lines.push(`Summary: ${item.summary}`);
   if (item.kind === 'trend' && item.volume) lines.push(`Volume (from the named source only): ${item.volume}`);
@@ -181,25 +251,30 @@ Use plain, clinical newsroom wording for sexual or violent crimes (no graphic de
   finally { clearTimeout(t); }
 }
 
-// A last mechanical copyedit in the account's house style. The facts and wording must survive it, or it is thrown away.
-const wordList = t => t.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean);
-async function copyedit(text, mode, art) {
-  const ask = `Copyedit this @EXXAlerts ${mode} post. Change ONLY these things and leave every other word exactly as it is:
+// A last copyedit in the account's house style. Filler may be cut; names, ages, figures, and quotes must survive, or it is thrown away.
+async function copyedit(text, mode) {
+  const ask = `Copyedit this @EXXAlerts ${mode} post so it is tighter and matches the house style.
+Keep every name, age, dollar/count figure, location, charge, vivid concrete detail, and exact quote.
+You MAY cut filler, redundant qualifiers, throat-clearing, and extra clauses. Do not add facts. Do not invent. Do not drop the outcome or a strong closing quote.
+${mode === 'short'
+    ? 'Keep it one line, about 110-150 characters. Keep an outlet credit if the draft already has one (" — Outlet." or ", according to Outlet.").'
+    : 'Keep the headline plus 4-6 one-sentence body paragraphs, about 450-750 characters. End on the outcome/status or a strong standalone quote. No trailing outlet tag.'}
+Mechanics:
 1. Add the Oxford comma in every list of 3 or more items ("cocaine, fentanyl, and a ledger"; "Smith, Jones, and Brown"; "ages 5, 3, and 1").
-2. Numerals for numbers outside quotes ("3 children", "5 men", "1-year-old"), except "one of ...".
-3. The headline (first line) must not contain the age of anyone, the name of an ordinary private person, or a city, county, venue or pier name; replace those with the role ("Man", "Accused wife-killer") or the state or region the post already mentions. KEEP famous public figures by name (politicians, celebrities, their family members, e.g. "Paul Pelosi", "Trump") and KEEP a name that is itself the twist of the story (e.g. someone legally named "Captain America"). If unsure, leave the headline as it is.
-4. Delete any quote that is not in English.
-5. Keep the paragraph breaks (blank lines) exactly.
+2. Numerals for numbers outside quotes ("3 children", "5 men", "1-year-old", "2 kids"), except "one of ...".
+3. The headline (first line) must not contain the age of anyone, the name of an ordinary private person, or a city, county, venue or pier name; replace those with the role ("Man", "Florida man", "Mother", "Judge", "17-year-old", "Accused wife-killer") or the state or region the post already mentions. KEEP famous public figures by name (politicians, celebrities, their family members, e.g. "Paul Pelosi", "Trump") and KEEP a name that is itself the twist of the story (e.g. someone legally named "Captain America"). If the headline is bland, inverted-pyramid, or over 22 words, rewrite it as one flat role-led sentence that stacks the twist with after/when/while/as. KEEP famous names. If unsure, leave a factual headline as it is.
+4. Delete any quote that is not in English. Attribute each remaining quote to the exact speaker named in the draft.
+5. Keep the paragraph breaks (blank lines). Each long-post paragraph stays one sentence.
 6. Remove a repeated place phrase (e.g. "in California ... in California" in the headline).
-Do not add, remove or reorder facts. Output only the post.
+7. Spell US state names out. Use "allegedly" for unconvicted claims if the draft already treats the claim as alleged. No "!", no hype words, no rhetorical questions, no hashtags, no emojis.
+Output only the post.
 
 POST:
 ${text}`;
   try {
     const out = cleanPost(await chat([{ role: 'user', content: ask }], { temperature: 0.1, max_tokens: 1200 }), mode);
-    const a = wordList(text), b = wordList(out), A = new Set(a);
-    const kept = b.filter(w => A.has(w) || /^\d+$/.test(w)).length / (b.length || 1);
-    if (out.length > text.length * 0.6 && out.length < text.length * 1.08 && kept > 0.93 && /^(ALERT|NEW|BREAKING|UPDATE):/.test(out)) return out;
+    const minLen = Math.max(mode === 'short' ? 70 : 180, Math.floor(text.length * 0.45));
+    if (OPENER.test(out) && out.length >= minLen && out.length <= text.length * 1.06 && factsSurvive(text, out, mode) && (mode === 'short' || out.split('\n\n').length >= 2)) return out;
   } catch { /* keep the draft */ }
   return text;
 }
@@ -223,36 +298,31 @@ export async function generatePost(item, mode, art, opts = {}) {
 
 async function generateOnce(item, mode, art, { instructions = '' } = {}) {
   const isShort = mode === 'short';
-  const outlet = (item.kind === 'x' || item.kind === 'trend' || /\.(com|org|net|tv|news)$/i.test(item.src || '')) ? '' : item.src; // never credit a bare website name
-  const prompt = [
-    isShort ? RULES_SHORT : RULES_LONG,
-    '',
-    isShort ? 'Examples of real high-performing @EXXAlerts short posts:\n' + shortExamplesFor(item).map(s => '- ' + s).join('\n')
-      : 'Real @EXXAlerts long posts. Match their voice, rhythm, paragraph count and level of detail exactly. Never copy their facts, and follow the rules above where an example differs (e.g. exact dates, a city in the headline):\n\n' + examplesFor(item).join('\n\n---\n\n'),
-    '',
-    'MATERIAL:', material(item, art),
-    '',
-    outlet ? (isShort ? `Source outlet (credit it at the end only if the claim is surprising or exclusive): ${outlet}` : `Source outlet: ${outlet}. Do not mention the outlet or any website in the post; name the agencies, officials or documents that said things instead.`) : (item.kind === 'x' ? 'This came from another X account: do not cite that account by @handle.' : 'Do not credit any outlet or website.'),
-    art?.newsroomNote ? 'Context: this is a factual news report about a public criminal case (charges, trial, sentencing) as published by police, courts or the Department of Justice. Report it the way a newspaper would: plain, clinical wording, no graphic description, explicit words asterisked.' : '',
-    instructions ? `Extra instructions from the editor: ${instructions}` : '',
-    '',
-    `Write ONE ${isShort ? 'short' : 'long'} post. Output only the post text, nothing else.`,
-  ].join('\n');
-  const run = async extra => cleanPost(await chat([{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt + (extra || '') }], { temperature: 0.9, max_tokens: isShort ? 300 : 1200 }), mode);
+  const prompt = assemblePostPrompt(item, mode, art, { instructions });
+  const run = async extra => cleanPost(await chat([{ role: 'system', content: SYSTEM }, { role: 'user', content: prompt + (extra || '') }], { temperature: 0.7, max_tokens: isShort ? 300 : 1200 }), mode);
   let text = await run();
   let overlap = headlineOverlap(isShort ? text : text.split('\n')[0], item.title);
   if (overlap >= 5) {
     text = await run(`\n\nYour previous attempt reused ${overlap} consecutive words from the headline: "${text}". Rewrite with a completely different hook and different wording.`);
     overlap = headlineOverlap(isShort ? text : text.split('\n')[0], item.title);
   }
-  if (!isShort && (text.length > 950 || text.split('\n\n').length > 7)) {
-    // Real @EXXAlerts long posts run ~550-850 characters; cut the case-file detail, keep the story.
-    const tight = cleanPost(await chat([{ role: 'system', content: SYSTEM }, { role: 'user', content: `${RULES_LONG}\n\nThis draft is too long (${text.length} characters, ${text.split('\n\n').length} paragraphs). Rewrite it to about 650-850 characters: the SAME headline word for word, then 4-5 body paragraphs of ONE sentence each. Keep the names and ages, the most vivid details, the single best quote word for word, and the outcome as the last line. Drop procedural detail (charge counts, statutes, addresses, fines, extra agencies, extra quotes). Do not add any fact that is not in the draft. Output only the post.\n\nDRAFT:\n${text}` }], { temperature: 0.4, max_tokens: 900 }), mode);
-    if (tight.length >= 300 && tight.length < text.length) text = tight.split('\n\n')[0] === text.split('\n\n')[0] ? tight : [text.split('\n\n')[0], ...tight.split('\n\n').slice(1)].join('\n\n');
+  const longHead = isShort ? '' : text.split('\n')[0];
+  if (!isShort && (text.length > 750 || text.split('\n\n').length > 7 || headlineNeedsWork(longHead, item.title))) {
+    // Real @EXXAlerts long posts cluster around 656 characters; cut filler, keep the story.
+    const why = [
+      text.length > 750 ? `too long (${text.length} characters)` : '',
+      text.split('\n\n').length > 7 ? `too many paragraphs (${text.split('\n\n').length})` : '',
+      headlineNeedsWork(longHead, item.title) ? 'headline is bland, too long, or not a role-led hook' : '',
+    ].filter(Boolean).join('; ');
+    const tight = cleanPost(await chat([{ role: 'system', content: SYSTEM }, { role: 'user', content: `${RULES_LONG}\n\nThis draft needs a tighter rewrite (${why}). Rewrite it to about 450-750 characters: a sharp role-led headline of about 15-22 words, then 4-6 body paragraphs of ONE sentence each. Keep every name, age, dollar/count figure that is part of the story, the most vivid concrete details, the single best quote word for word, and the outcome or a strong quote as the last line. Drop procedural detail (statute names, street addresses, clock times, fines, extra agencies, extra quotes, count-by-count charge lists). Do not add any fact that is not in the draft. Output only the post.\n\nDRAFT:\n${text}` }], { temperature: 0.4, max_tokens: 900 }), mode);
+    if (tight.length >= 300 && factsSurvive(text, tight, 'long', { strictDigits: false }) && (tight.length < text.length || headlineNeedsWork(longHead, item.title))) {
+      text = tight;
+    }
   }
-  text = await copyedit(text, mode, art);
-  if (isShort && text.length > 280) {
-    text = cleanPost(await chat([{ role: 'system', content: SYSTEM }, { role: 'user', content: `Shorten this to under 260 characters, same style and opener, keep any outlet credit:\n${text}` }], { temperature: 0.4, max_tokens: 200 }), 'short');
+  text = await copyedit(text, mode);
+  if (isShort && text.length > 165) {
+    const short = cleanPost(await chat([{ role: 'system', content: SYSTEM }, { role: 'user', content: `${RULES_SHORT}\n\nShorten this to 110-150 characters, same opener and hook, keep every key figure and any outlet credit. Cut filler only.\n${text}` }], { temperature: 0.3, max_tokens: 200 }), 'short');
+    if (short.length >= 70 && short.length < text.length && factsSurvive(text, short, 'short', { strictDigits: false })) text = short;
   }
   return { text, overlap, thin: !art?.paragraphs?.length && !item.summary && !art?.coverage?.paragraphs?.length && !art?.research,
     material: { articleChars: (art?.paragraphs || []).join(' ').length, articleBlocked: !!art?.blocked, coverage: art?.coverage?.url || '', coverageChars: (art?.coverage?.paragraphs || []).join(' ').length, coverageTried: (art?.coverage?.tried || []).map(t => t.src + ': ' + (t.error || (t.status + ' ' + t.chars + ' chars'))), researched: !!art?.research, researchChars: (art?.research || '').length } };

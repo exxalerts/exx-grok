@@ -757,6 +757,24 @@ function rewriteMakerAlias() {
 let makerId = '';
 
 function makerFrames() { return [...document.querySelectorAll('.maker-frame')]; }
+let latestMakerSync = null;
+function postMakerSync(win, payload) {
+  if (!win || !payload) return;
+  try { win.postMessage(payload, window.location.origin); } catch { /* iframe not ready */ }
+}
+window.addEventListener('message', (event) => {
+  if (event.origin !== window.location.origin) return;
+  if (event.data?.type === 'exx-maker-sync:v1') {
+    if (!latestMakerSync || (event.data.ts || 0) >= (latestMakerSync.ts || 0)) {
+      latestMakerSync = event.data;
+      for (const frame of makerFrames()) {
+        if (frame.contentWindow && frame.contentWindow !== event.source) postMakerSync(frame.contentWindow, event.data);
+      }
+    }
+  } else if (event.data?.type === 'exx-maker-ready' && latestMakerSync) {
+    postMakerSync(event.source, latestMakerSync);
+  }
+});
 function pauseMakerFrame(frame) {
   try {
     frame.contentDocument?.querySelectorAll('video, audio').forEach(el => { try { el.pause(); } catch { /* still loading */ } });
@@ -790,7 +808,9 @@ function setMakerOpen(id) {
     const on = frame.dataset.maker === id;
     if (!on) pauseMakerFrame(frame);
     frame.hidden = !on;
-    if (on && frame.getAttribute('src') !== frame.dataset.src) frame.src = frame.dataset.src;
+    const loaded = frame.getAttribute('src') === frame.dataset.src;
+    if (on && !loaded) frame.src = frame.dataset.src;
+    else if (on && loaded) postMakerSync(frame.contentWindow, latestMakerSync);
   }
   syncMakerHash(id);
   if (open) window.scrollTo({ top: 0, behavior: 'instant' });
