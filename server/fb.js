@@ -260,7 +260,7 @@ export function absorb(items) {
 export function refresh({ manual = false, pool = [] } = {}) {
   if (refreshRun) return refreshRun;
   if (!manual && inQuiet()) {
-    state.status = `Quiet hours (6pm to 8am PT). ${visibleStories().length} stories held. Refresh still works.`;
+    state.status = `Quiet hours (6pm to 8am PT). ${visibleStories().length} stories held.`;
     return Promise.resolve(snapshot());
   }
   state.refreshing = true;
@@ -292,7 +292,7 @@ export function refresh({ manual = false, pool = [] } = {}) {
 export function start(getPool) {
   const run = (manual = false) => refresh({ manual, pool: typeof getPool === 'function' ? getPool() : [] }).catch(e => log('fb refresh', e.message));
   if (!inQuiet()) run(false);
-  else state.status = `Quiet hours (6pm to 8am PT). ${visibleStories().length} stories held. Refresh still works.`;
+  else state.status = `Quiet hours (6pm to 8am PT). ${visibleStories().length} stories held.`;
   setInterval(() => run(false), 30 * 60e3);
 }
 
@@ -398,7 +398,7 @@ async function runDraft(draft) {
   save();
   try {
     applyImages(draft, {});
-    if (!has.ai) throw Object.assign(new Error('AI key missing. Add AI_API_KEY to .env and restart the app.'), { code: 'NO_AI' });
+    if (!has.ai) throw Object.assign(new Error('AI key missing.'), { code: 'NO_AI' });
     const art = await readMaterial(draft);
     rememberStory(draft, art);
     applyImages(draft, art);
