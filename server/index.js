@@ -235,6 +235,9 @@ async function route(req, res) {
     if (!Auth.readSession(req)) {
       return redirect(res, '/login');
     }
+  } else if (p === '/login' || p === '/logout') {
+    // Password auth is off: keep Render's GET /login health check happy and skip the login screen.
+    return redirect(res, '/');
   }
 
   if (p.startsWith('/api/')) {
@@ -263,12 +266,18 @@ async function route(req, res) {
       return json(res, 200, { trending: state.trending, trendError: state.trendError, updated: state.updated.trends });
     }
     // Shared "Posted" marks (everyone behind the password sees the same ones)
-    if (p === '/api/posted' && req.method === 'GET') return json(res, 200, { marks: await Marks.list(), backend: Marks.backend() });
+    if (p === '/api/posted' && req.method === 'GET') return json(res, 200, { marks: await Marks.list(), backend: Marks.backend(), accounts: Marks.ACCOUNTS });
     if (p === '/api/posted' && req.method === 'POST') {
-      const { id, posted, title } = await readJson(req);
+      const { id, posted, title, account } = await readJson(req);
       if (!id || typeof id !== 'string') return json(res, 400, { error: 'bad request' });
-      try { const mark = await Marks.set(id, !!posted, title); return json(res, 200, { id, posted: !!mark, mark }); }
-      catch (e) { return json(res, 502, { error: 'Could not save the mark: ' + e.message }); }
+      if (account != null && account !== '' && !Marks.isAccount(account)) return json(res, 400, { error: 'account must be APN, TP, CR, or CK' });
+      try {
+        const mark = await Marks.set(id, posted !== false && posted !== 0 && posted !== '0', title, account || '');
+        return json(res, 200, { id, posted: !!mark, mark, accounts: mark?.postedAccounts || [] });
+      } catch (e) {
+        const code = e.code === 400 ? 400 : 502;
+        return json(res, code, { error: code === 400 ? e.message : 'Could not save the mark: ' + e.message });
+      }
     }
     if (p === '/api/refresh' && req.method === 'POST') {
       const body = await readJson(req).catch(() => ({}));
@@ -481,8 +490,20 @@ async function route(req, res) {
     }
     if (p === '/api/fb/drafts/posted' && req.method === 'POST') {
       const b = await readJson(req);
-      try { return json(res, 200, FB.setPosted(b.id, b)); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const result = FB.setPosted(b.id, b);
+        const draft = result.draft;
+        const title = draft.source?.title || draft.headline || '';
+        const ids = [...new Set([draft.storyId, draft.source?.url].filter(Boolean))];
+        try {
+          if (b.posted === false && !b.account && !b.site) {
+            for (const id of ids) await Marks.set(id, false, title);
+          } else if (b.account) {
+            for (const id of ids) await Marks.set(id, b.posted !== false, title, b.account);
+          }
+        } catch { /* draft mark still saved */ }
+        return json(res, 200, result);
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/restore' && req.method === 'POST') {
       try { return json(res, 200, FB.restore(await readJson(req))); }
@@ -505,17 +526,14 @@ async function route(req, res) {
 const server = http.createServer((req, res) => {
   route(req, res).catch(e => { log('error', req.url, e.message); if (!res.headersSent) json(res, e.code === 413 ? 413 : 500, { error: e.message }); });
 });
-const loopback = h => /^(127\.0\.0\.1|localhost|::1)$/i.test(h);
-if (!cfg.appPassword && !loopback(cfg.host)) {
-  console.error('Refusing to listen on ' + cfg.host + ' without APP_PASSWORD. Set a shared password before binding to a public address, or leave HOST unset to stay on localhost.');
-  process.exit(1);
-}
 server.listen(cfg.port, cfg.host, () => {
   const localUrl = `http://localhost:${cfg.port}`;
   console.log(`\n  exx.grok is running.\n  Open in Chrome:  ${localUrl}\n  Listening on ${cfg.host}:${cfg.port}\n`);
   if (Auth.authEnabled()) {
     console.log('  Password protection is on. Coworkers will need the shared password to sign in.');
     if (Auth.usedGeneratedSecret()) console.log('  ! SESSION_SECRET is not set; everyone will be signed out when the app restarts. Set SESSION_SECRET in .env for a stable hosted link.');
+  } else {
+    console.log('  Password protection is off. Anyone who can open this address can use the dashboard.');
   }
   for (const n of setupNotices()) console.log('  ' + (n.level === 'warn' ? '! ' : '- ') + n.text);
   console.log('');

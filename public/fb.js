@@ -1,11 +1,12 @@
 // American Patriot News drafts, Facebook column, and the sheet-backed X lists.
-import { api, toast } from './app.js';
+import { api, toast, postedBtn, paintAllPosted, POSTED_ACCOUNTS } from './app.js';
 
 const qs = s => document.querySelector(s);
 const S = { stories: [], drafts: [], siteMarks: {}, sheet: null, fb: null, q: '' };
 const PAGES = [
   { id: 'APN', label: 'APN', name: 'American Patriot News' },
   { id: 'TP', label: 'TP', name: 'Trending Politics' },
+  { id: 'CR', label: 'CR', name: 'CR' },
   { id: 'CK', label: 'CK', name: 'Clayton Keirns' },
 ];
 const TAGS = { hero: 'Hero', villain: 'Villain', numbers: 'Numbers', faith: 'Faith', justice: 'Justice', culture: 'Culture', heroics: 'Human interest', link: 'Link' };
@@ -51,11 +52,15 @@ function sitesOf(d) {
   const p = d?.posted;
   if (!p) return [];
   if (Array.isArray(p.postedSites) && p.postedSites.length) return p.postedSites;
-  if (p.account) {
-    const known = PAGES.some(a => a.id === p.account);
-    return [{ id: known ? p.account : 'other:' + String(p.account).toLowerCase(), label: p.account, name: p.account, custom: !known }];
-  }
-  return [];
+  const labels = [];
+  const add = a => { const t = String(a || '').trim(); if (t && !labels.includes(t)) labels.push(t); };
+  if (Array.isArray(p.accounts)) p.accounts.forEach(add);
+  if (Array.isArray(p.postedAccounts)) p.postedAccounts.forEach(add);
+  add(p.account);
+  return labels.map(label => {
+    const known = PAGES.some(a => a.id === label);
+    return { id: known ? label : 'other:' + label.toLowerCase(), label, name: label, custom: !known };
+  });
 }
 function siteBadge(s) {
   const known = PAGES.some(a => a.id === s.id);
@@ -147,22 +152,43 @@ function armPoll() {
   armPoll._t = setTimeout(() => { loadFb().catch(() => {}); }, hot ? 1500 : 20000);
 }
 
+function draftPostedAccounts(d) {
+  const have = [];
+  const add = a => { const u = String(a || '').toUpperCase(); if (POSTED_ACCOUNTS.includes(u) && !have.includes(u)) have.push(u); };
+  if (Array.isArray(d?.posted?.accounts)) d.posted.accounts.forEach(add);
+  if (Array.isArray(d?.posted?.postedAccounts)) d.posted.postedAccounts.forEach(add);
+  add(d?.posted?.account);
+  return POSTED_ACCOUNTS.filter(a => have.includes(a));
+}
+function postedAccountsForStory(story) {
+  const have = new Set();
+  for (const d of S.drafts) {
+    if (!d?.posted) continue;
+    const urls = [d.source?.url, d.source?.pubUrl].map(normUrl).filter(Boolean);
+    const urlHit = [story.url, story.pubUrl].map(normUrl).some(u => u && urls.includes(u));
+    if (d.storyId === story.id || urlHit) draftPostedAccounts(d).forEach(a => have.add(a));
+  }
+  return POSTED_ACCOUNTS.filter(a => have.has(a));
+}
 function sheetCard(item) {
   const top = item.rank <= 3;
-  const sites = sitesFor(item.id, item.url);
-  return h('article', { class: 'card x-sheet-card', style: { '--tone': '100 116 139' } },
+  item.postedAccounts = postedAccountsForStory({ id: item.id, url: item.url, title: item.title });
+  const custom = sitesFor(item.id, item.url).filter(s => s.custom);
+  return h('article', { class: 'card x-sheet-card', 'data-id': item.id, style: { '--tone': '100 116 139' } },
     h('div', { class: 'meta' },
       h('span', { class: 'sheet-rank' + (top ? ' top' : ''), title: 'Rank ' + item.rank }, String(item.rank)),
       h('span', { class: 'pill', style: { '--c': '100 116 139' } }, item.account || 'X'),
-      h('span', {}, item.dateText || '')),
-    badgeRow(sites, 'card-sites'),
+      h('span', {}, item.dateText || ''),
+      h('span', { class: 'posted-marks', hidden: true })),
+    badgeRow(custom, 'card-sites'),
     h('a', { class: 'x-text', href: item.url, target: '_blank', rel: 'noreferrer' }, item.title),
     h('div', { class: 'stats', style: { marginTop: '8px' } },
       h('span', { class: 'stat', title: (item.impressions || '') + ' impressions' }, h('b', {}, item.impressionsCompact || item.impressions || '0'), ' impressions'),
       h('span', { class: 'stat', title: (item.likes || '') + ' likes' }, h('b', {}, item.likesCompact || item.likes || '0'), ' likes')),
     h('div', { class: 'links x-card-links' },
       h('a', { href: item.url, target: '_blank', rel: 'noreferrer' }, 'View on X'),
-      h('button', { type: 'button', class: 'btn start-post', 'data-fb-act': 'x', 'data-url': item.url }, 'Start post')));
+      h('button', { type: 'button', class: 'btn start-post', 'data-fb-act': 'x', 'data-url': item.url }, 'Start post'),
+      postedBtn(item)));
 }
 
 function renderSheet() {
@@ -179,26 +205,30 @@ function renderSheet() {
     if (!body) continue;
     body.replaceChildren(...(items.length ? items.map(sheetCard) : [h('div', { class: 'empty' }, S.q || window.__exx?.q ? 'No posts match your filter.' : 'No rows from the sheet yet.')]));
   }
+  paintAllPosted();
 }
 
 function storyCard(s) {
   const open = S.drafts.find(d => d.storyId === s.id && !d.posted);
-  const sites = sitesFor(s.id, s.url, s.pubUrl);
+  s.postedAccounts = postedAccountsForStory(s);
+  const custom = sitesFor(s.id, s.url, s.pubUrl).filter(site => site.custom);
   return h('article', { class: 'card', 'data-id': s.id, style: { '--tone': '21 128 61' } },
     s.image ? h('div', { class: 'pic' }, h('img', { alt: '', src: imgSrc(s.image) })) : null,
     h('div', { class: 'meta' },
       h('span', { class: 'pill', style: { '--c': '21 128 61' } }, s.src || 'Link'),
       h('span', {}, ago(s.ts || s.added)),
       s.tag ? h('span', {}, '· ' + (TAGS[s.tag] || s.tag)) : null,
-      s.who ? h('span', {}, '· ' + s.who) : null),
-    badgeRow(sites, 'card-sites'),
+      s.who ? h('span', {}, '· ' + s.who) : null,
+      h('span', { class: 'posted-marks', hidden: true })),
+    badgeRow(custom, 'card-sites'),
     h('div', { class: 'title' }, s.title),
     s.summary ? h('div', { class: 'sum' }, s.summary) : null,
     h('div', { class: 'links' }, h('a', { href: s.url, target: '_blank', rel: 'noreferrer' }, 'Open source')),
     h('div', { class: 'actions' },
       open
         ? h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'open', 'data-id': open.id }, 'Open draft')
-        : h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'story', 'data-id': s.id }, 'Generate FB Post')));
+        : h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'story', 'data-id': s.id }, 'Generate FB Post'),
+      postedBtn(s)));
 }
 
 function renderStories() {
@@ -210,6 +240,7 @@ function renderStories() {
   if (msg) msg.textContent = S.fb?.error ? S.fb.error : (S.fb?.status || '');
   body.replaceChildren(...(items.length ? items.map(storyCard) : [h('div', { class: 'empty' }, 'No Facebook stories yet. Refresh, or add one with Link.')]));
   for (const img of body.querySelectorAll('.pic img')) img.addEventListener('error', () => img.parentElement.remove());
+  paintAllPosted();
 }
 
 function countRow(headline, body) {
@@ -402,7 +433,7 @@ function openPosted(d) {
   const dlg = h('dialog', { id: 'acctDlg', class: 'dlg acct-dlg', 'aria-labelledby': 'acctTitle' },
     h('div', { class: 'dlg-inner' },
       h('h3', { id: 'acctTitle' }, 'Which account posted this?'),
-      h('p', { class: 'muted small acct-lead' }, 'APN is American Patriot News, TP is Trending Politics, CK is Clayton Keirns. A check means that page already has this post.'),
+      h('p', { class: 'muted small acct-lead' }, 'APN is American Patriot News, TP is Trending Politics, and CK is Clayton Keirns. A check means that page already has this post.'),
       h('p', { class: 'acct-story' }),
       h('div', { class: 'acct-row' }, ...buttons),
       note,

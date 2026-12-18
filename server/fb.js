@@ -89,6 +89,7 @@ function publicStory(s) {
 }
 function publicDraft(d) {
   const { extra, ...rest } = d;
+  if (rest.posted) rest.posted = normalizePosted(rest.posted);
   return rest;
 }
 
@@ -595,8 +596,9 @@ export function removeDraft(id) {
 }
 
 // Pages the desk posts to. Colors live in the client (dark / light).
-const KNOWN = { APN: 'American Patriot News', TP: 'Trending Politics', CK: 'Clayton Keirns' };
+const KNOWN = { APN: 'American Patriot News', TP: 'Trending Politics', CR: 'CR', CK: 'Clayton Keirns' };
 const ALIAS = { 'american patriot news': 'APN', 'trending politics': 'TP', 'clayton keirns': 'CK' };
+const ACCOUNT_ORDER = ['APN', 'TP', 'CR', 'CK'];
 const MARK_KEEP_MS = 14 * 864e5;
 
 export function normUrl(u) {
@@ -643,9 +645,11 @@ function packPosted(sites, at) {
   }
   if (!list.length) return null;
   const when = Number(at) || list[0].at || Date.now();
+  const known = ACCOUNT_ORDER.filter(a => list.some(s => s.id === a));
   return {
     at: when,
     account: (list.find(s => !s.custom) || list[0]).label,
+    accounts: known,
     postedAccounts: list.map(s => s.label),
     postedSites: list,
   };
@@ -730,17 +734,26 @@ function sitesFromBody(body) {
   return out;
 }
 
+function postedResult(d, extra = {}) {
+  return { draft: publicDraft(d), siteMarks: publicMarks(), stories: visibleStories().map(publicStory), already: false, alreadySites: [], ...extra };
+}
+
 export function setPosted(id, body = {}) {
   const d = must(id);
   if (body.posted === false || body.op === 'unpost') {
-    d.posted = null;
+    const current = normalizePosted(d.posted);
+    if (body.account && current) {
+      const drop = siteFrom(body.account);
+      const left = current.postedSites.filter(s => s.id !== drop?.id);
+      d.posted = left.length ? packPosted(left, current.at) : null;
+    } else d.posted = null;
     d.updated = Date.now();
     rebuildMarks();
     save();
-    return { draft: publicDraft(d), siteMarks: publicMarks(), stories: visibleStories().map(publicStory), already: false, alreadySites: [] };
+    return postedResult(d);
   }
   const incoming = sitesFromBody(body);
-  if (!incoming.length) throw bad('Choose APN, TP, CK, or type a site name.');
+  if (!incoming.length) throw bad('Choose APN, TP, CR, CK, or type a site name.');
   const current = normalizePosted(d.posted);
   const have = new Set((current?.postedSites || []).map(s => s.id));
   for (const k of markKeys(d)) for (const s of state.siteMarks[k]?.postedSites || []) if (s?.id) have.add(s.id);
@@ -750,14 +763,14 @@ export function setPosted(id, body = {}) {
     d.posted = current;
     rebuildMarks();
     save();
-    return { draft: publicDraft(d), siteMarks: publicMarks(), stories: visibleStories().map(publicStory), already: true, alreadySites };
+    return postedResult(d, { already: true, alreadySites });
   }
   const postedSites = [...(current?.postedSites || []), ...added];
   d.posted = packPosted(postedSites, current?.at || Date.now());
   d.updated = Date.now();
   rebuildMarks();
   save();
-  return { draft: publicDraft(d), siteMarks: publicMarks(), stories: visibleStories().map(publicStory), already: false, alreadySites, added: added.map(s => s.label) };
+  return postedResult(d, { alreadySites, added: added.map(s => s.label) });
 }
 
 export function restore({ drafts } = {}) {

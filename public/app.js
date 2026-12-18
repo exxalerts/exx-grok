@@ -13,6 +13,7 @@ const TONE = { nat: '11 42 91', loc: '191 87 0', pol: '75 31 111', int: '139 26 
 const NAT_SOURCES = ['All', 'Fox News', 'CNN', 'ABC News', 'NBC News', 'The Independent', 'Axios', 'The Hill', 'Associated Press'];
 
 const S = { posted: {}, status: null, feeds: null, q: '', natSrc: 'All', drafts: new Map(), cards: new Map(), sel: null, lastUpdated: 0 };
+export const POSTED_ACCOUNTS = ['APN', 'TP', 'CR', 'CK'];
 window.__exx = S; // handy for debugging in DevTools
 
 // ---------- helpers ----------
@@ -109,6 +110,7 @@ function buildTrendRow(it) {
     h('div', { class: 'trend-line' },
       h('span', { class: 'rank' }, String(it.rank)),
       h('span', { class: 'topic', title: it.summary || it.title }, it.title),
+      postedMarksEl(),
       h('span', { class: 'meta muted small', title: meta }, meta),
       h('a', { class: 'trend-view', href: it.url, target: '_blank', rel: 'noreferrer' }, 'View'),
       h('button', { class: 'btn btn-tone gen-short', title: 'Generate short post', onclick: () => generate(it.id, 'short') }, 'Short'),
@@ -233,7 +235,8 @@ function buildCard(it, col) {
   const el = h('article', { class: 'card', tabindex: '0', 'data-id': it.id, style: { '--tone': tone }, onfocusin: () => select(it.id, false) },
     isX ? null : h('div', { class: 'pic' }, h('img', { alt: '', loading: 'lazy', decoding: 'async' })),
     h('div', { class: 'meta' }, h('span', { class: 'pill', style: { '--c': SRC_RGB[it.src] || tone } }, it.src), h('span', {}, fmtTime(it.ts)), it.loc ? h('span', {}, '· ' + it.loc) : null,
-      it.video ? h('span', { title: 'Footage likely exists' }, '· 🎥 video likely') : null),
+      it.video ? h('span', { title: 'Footage likely exists' }, '· 🎥 video likely') : null,
+      postedMarksEl()),
     isX ? h('div', { class: 'x-text' }, it.title) : h('div', { class: 'title' }, it.title),
     !isX ? h('div', { class: 'sum' }, it.summary || '') : null,
     it.why ? h('div', { class: 'why' }, 'Why it fits: ' + it.why) : null,
@@ -249,40 +252,165 @@ function buildCard(it, col) {
 }
 
 // ---------- shared "Posted" marks (so coworkers don't post the same story) ----------
+const postedItems = new Map();
 const normTitle = t => String(t || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+function postedMarksEl() { return h('span', { class: 'posted-marks', hidden: true }); }
+function accountsFromMark(m) {
+  if (!m || typeof m !== 'object') return [];
+  const have = new Set();
+  const add = a => { const u = String(a || '').toUpperCase(); if (POSTED_ACCOUNTS.includes(u)) have.add(u); };
+  if (Array.isArray(m.postedAccounts)) m.postedAccounts.forEach(add);
+  if (Array.isArray(m.accounts)) m.accounts.forEach(add);
+  else if (m.accounts && typeof m.accounts === 'object') Object.keys(m.accounts).forEach(add);
+  add(m.account);
+  return POSTED_ACCOUNTS.filter(a => have.has(a));
+}
 function markOf(it) {
+  if (!it) return null;
   if (S.posted[it.id]) return S.posted[it.id];
   const n = normTitle(it.title);
-  return n ? Object.values(S.posted).find(m => normTitle(m.title) === n) || null : null;
+  return n ? Object.values(S.posted).find(m => m && normTitle(m.title) === n) || null : null;
+}
+function accountsOf(it) {
+  const have = new Set(accountsFromMark(markOf(it)));
+  for (const a of (Array.isArray(it?.postedAccounts) ? it.postedAccounts : [])) {
+    const u = String(a || '').toUpperCase();
+    if (POSTED_ACCOUNTS.includes(u)) have.add(u);
+  }
+  return POSTED_ACCOUNTS.filter(a => have.has(a));
 }
 function paintPosted(btn, it) {
   const m = markOf(it);
-  btn.classList.toggle('on', !!m);
-  btn.setAttribute('aria-pressed', m ? 'true' : 'false');
-  btn.textContent = m ? 'Posted ✓' : 'Posted';
-  btn.title = m ? `Marked posted at ${new Date(m.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}${new Date(m.at).toDateString() === new Date().toDateString() ? '' : ' on ' + new Date(m.at).toLocaleDateString()}. Click to unmark.` : 'Mark as posted so coworkers know it is taken';
+  const accts = accountsOf(it);
+  const on = !!(m || accts.length);
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  btn.setAttribute('aria-haspopup', 'menu');
+  btn.textContent = on ? 'Posted ✓' : 'Posted';
+  btn.title = on
+    ? `Posted${accts.length ? ' to ' + accts.join(', ') : ''}. Click to mark APN, TP, CR, or CK.`
+    : 'Mark as posted to APN, TP, CR, or CK so coworkers know it is taken';
 }
-function postedBtn(it) {
-  const b = h('button', { class: 'btn posted-btn', type: 'button', onclick: e => { e.stopPropagation(); togglePosted(it.id); } }, 'Posted');
+function paintMarks(el, it) {
+  const box = el?.querySelector('.posted-marks');
+  if (!box) return;
+  const accts = accountsOf(it);
+  const legacy = !!(markOf(it) && !accountsFromMark(markOf(it)).length);
+  if (!accts.length && !legacy) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  box.replaceChildren(...(legacy && !accts.length
+    ? [h('span', { class: 'posted-badge posted-badge-legacy', title: 'Marked posted' }, h('span', { class: 'tick' }, '✓'), ' Posted')]
+    : accts.map(a => h('span', { class: 'posted-badge', 'data-acct': a, title: 'Posted to ' + a }, h('span', { class: 'tick' }, '✓'), ' ' + a))));
+}
+export function postedBtn(it) {
+  postedItems.set(it.id, it);
+  const b = h('button', { class: 'btn posted-btn', type: 'button', onclick: e => { e.stopPropagation(); openPostedMenu(it, e.currentTarget); } }, 'Posted');
   paintPosted(b, it);
   return b;
 }
-function paintAllPosted() {
-  for (const c of S.cards.values()) c.el?.querySelectorAll('.posted-btn').forEach(b => paintPosted(b, c.item));
+export function paintAllPosted() {
+  for (const c of S.cards.values()) {
+    if (!c.el) continue;
+    c.el.querySelectorAll('.posted-btn').forEach(b => paintPosted(b, c.item));
+    paintMarks(c.el, c.item);
+  }
+  for (const el of document.querySelectorAll('[data-id]')) {
+    const it = postedItems.get(el.dataset.id) || S.cards.get(el.dataset.id)?.item;
+    if (!it) continue;
+    el.querySelectorAll('.posted-btn').forEach(b => paintPosted(b, it));
+    paintMarks(el, it);
+  }
+  paintPostedMenu();
+  document.dispatchEvent(new CustomEvent('exx-posted'));
 }
 async function loadPosted() {
   try { const r = await api('/api/posted'); S.posted = r.marks || {}; paintAllPosted(); } catch { /* keep the last copy */ }
 }
-async function togglePosted(id) {
-  const c = S.cards.get(id); if (!c) return;
-  const m = markOf(c.item);
-  const ids = m ? Object.entries(S.posted).filter(([k, v]) => k === id || (normTitle(v.title) && normTitle(v.title) === normTitle(c.item.title))).map(([k]) => k) : [id];
+function relatedPostedIds(it) {
+  const n = normTitle(it.title);
+  return Object.entries(S.posted).filter(([k, v]) => k === it.id || (n && v && normTitle(v.title) === n)).map(([k]) => k);
+}
+function ensurePostedMenu() {
+  let menu = document.getElementById('postedAcctMenu');
+  if (menu) return menu;
+  menu = h('div', { id: 'postedAcctMenu', class: 'posted-acct-menu', hidden: true, role: 'menu', 'aria-label': 'Posted accounts' },
+    ...POSTED_ACCOUNTS.map(a => h('button', { type: 'button', class: 'posted-acct-opt', role: 'menuitemcheckbox', 'data-acct': a },
+      h('span', { class: 'tick' }, '✓'), ' ' + a)));
+  menu.addEventListener('click', e => {
+    const b = e.target.closest('[data-acct]');
+    if (!b || !menu._item) return;
+    e.stopPropagation();
+    togglePostedAccount(menu._item, b.dataset.acct);
+  });
+  document.body.append(menu);
+  document.addEventListener('click', e => { if (!e.target.closest('#postedAcctMenu') && !e.target.closest('.posted-btn')) closePostedMenu(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closePostedMenu(); });
+  window.addEventListener('resize', closePostedMenu);
+  document.addEventListener('scroll', closePostedMenu, true);
+  return menu;
+}
+function closePostedMenu() {
+  const menu = document.getElementById('postedAcctMenu');
+  if (!menu) return;
+  menu.hidden = true;
+  menu._item = null;
+  menu._btn = null;
+  document.querySelectorAll('.posted-btn[aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
+}
+function paintPostedMenu() {
+  const menu = document.getElementById('postedAcctMenu');
+  if (!menu || menu.hidden || !menu._item) return;
+  const on = new Set(accountsOf(menu._item));
+  menu.querySelectorAll('[data-acct]').forEach(b => {
+    const checked = on.has(b.dataset.acct);
+    b.classList.toggle('on', checked);
+    b.setAttribute('aria-checked', checked ? 'true' : 'false');
+  });
+}
+function openPostedMenu(it, btn) {
+  postedItems.set(it.id, it);
+  const menu = ensurePostedMenu();
+  if (!menu.hidden && menu._btn === btn) { closePostedMenu(); return; }
+  menu._item = it;
+  menu._btn = btn;
+  menu.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  paintPostedMenu();
+  const r = btn.getBoundingClientRect();
+  const w = menu.offsetWidth || 148;
+  const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
+  const top = Math.min(r.bottom + 6, window.innerHeight - (menu.offsetHeight || 160) - 8);
+  menu.style.left = left + 'px';
+  menu.style.top = Math.max(8, top) + 'px';
+}
+async function togglePostedAccount(it, account) {
+  if (!it || !POSTED_ACCOUNTS.includes(account)) return;
+  const on = accountsOf(it).includes(account);
+  const ids = on ? [...new Set([it.id, ...relatedPostedIds(it)])] : [it.id];
   const prev = S.posted;
   S.posted = { ...S.posted };
-  if (m) ids.forEach(k => delete S.posted[k]); else S.posted[id] = { at: Date.now(), title: c.item.title };
+  const cur = { ...(S.posted[it.id] || markOf(it) || { at: Date.now(), title: it.title, accounts: {} }) };
+  const accounts = { ...(typeof cur.accounts === 'object' && !Array.isArray(cur.accounts) ? cur.accounts : {}) };
+  for (const a of accountsFromMark(cur)) accounts[a] = accounts[a] || cur.at || Date.now();
+  if (on) delete accounts[account]; else accounts[account] = Date.now();
+  const list = POSTED_ACCOUNTS.filter(a => accounts[a]);
+  if (on) {
+    for (const k of ids) {
+      const m = S.posted[k];
+      if (!m) continue;
+      const nextAcc = { ...(typeof m.accounts === 'object' && !Array.isArray(m.accounts) ? m.accounts : {}) };
+      for (const a of accountsFromMark(m)) nextAcc[a] = nextAcc[a] || m.at || Date.now();
+      delete nextAcc[account];
+      const nextList = POSTED_ACCOUNTS.filter(a => nextAcc[a]);
+      if (!nextList.length) delete S.posted[k];
+      else S.posted[k] = { ...m, accounts: nextAcc, postedAccounts: nextList, legacy: false };
+    }
+  } else {
+    S.posted[it.id] = { at: Date.now(), title: it.title, accounts, postedAccounts: list, legacy: false };
+  }
   paintAllPosted();
   try {
-    for (const k of ids) await api('/api/posted', { method: 'POST', body: { id: k, posted: !m, title: c.item.title } });
+    for (const k of ids) await api('/api/posted', { method: 'POST', body: { id: k, title: it.title, account, posted: !on } });
     await loadPosted();
   } catch (e) { S.posted = prev; paintAllPosted(); toast('Could not save Posted: ' + e.message); }
 }
@@ -618,7 +746,14 @@ $('#brandHome').addEventListener('keydown', e => {
 });
 
 // ---------- graphic makers (same-origin iframes) ----------
-const MAKERS = { collinhq: 1, apn: 1, 'trending-politics': 1 };
+const MAKERS = { collinhq: 1, treyhq: 1, claytonhq: 1 };
+const MAKER_ALIAS = { apn: 'treyhq', 'trending-politics': 'claytonhq' };
+
+function rewriteMakerAlias() {
+  const next = MAKER_ALIAS[location.hash.slice(1)];
+  if (!next) return;
+  history.replaceState(null, '', location.pathname + location.search + '#' + next);
+}
 let makerId = '';
 
 function makerFrames() { return [...document.querySelectorAll('.maker-frame')]; }
@@ -668,9 +803,11 @@ document.querySelector('.maker-nav').addEventListener('click', e => {
   setMakerOpen(makerId === id ? '' : id);
 });
 window.addEventListener('hashchange', () => {
+  rewriteMakerAlias();
   const id = MAKERS[location.hash.slice(1)] ? location.hash.slice(1) : '';
   if (id !== makerId) setMakerOpen(id);
 });
+rewriteMakerAlias();
 if (MAKERS[location.hash.slice(1)]) setMakerOpen(location.hash.slice(1));
 
 function clipShowErr(msg) {

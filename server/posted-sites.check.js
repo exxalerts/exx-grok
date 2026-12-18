@@ -47,17 +47,19 @@ check(r.draft.posted.postedSites.length === 1, 'no duplicate APN');
 
 r = FB.setPosted('d-x', { posted: true, account: 'TP' });
 check(labels(r.draft) === 'APN,TP', 'added TP ' + labels(r.draft));
+r = FB.setPosted('d-x', { posted: true, account: 'CR' });
+check(labels(r.draft) === 'APN,TP,CR', 'added CR ' + labels(r.draft));
 check(r.draft.posted.account === 'APN', 'primary account stays the first known page');
 
 r = FB.setPosted('d-x', { posted: true, site: '  My Page  ' });
-check(labels(r.draft) === 'APN,TP,My Page', 'custom site ' + labels(r.draft));
+check(labels(r.draft) === 'APN,TP,CR,My Page', 'custom site ' + labels(r.draft));
 check(r.draft.posted.postedSites.some(s => s.custom && s.id === 'other:my page'), 'custom id');
 
 r = FB.setPosted('d-x', { posted: true, site: 'my page' });
-check(r.already === true && r.draft.posted.postedSites.length === 3, 'custom site is case-insensitive');
+check(r.already === true && r.draft.posted.postedSites.length === 4, 'custom site is case-insensitive');
 
 r = FB.setPosted('d-x', { posted: true, site: 'American Patriot News' });
-check(r.already === true && r.draft.posted.postedSites.length === 3, 'full APN name does not duplicate');
+check(r.already === true && r.draft.posted.postedSites.length === 4, 'full APN name does not duplicate');
 
 FB.restore({
   drafts: [{
