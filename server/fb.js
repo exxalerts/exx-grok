@@ -38,7 +38,7 @@ const QUERIES = [
   { q: '"biological male" OR "Title IX" OR "women\'s sports" (school OR athlete OR ban OR girl)', tag: 'culture', who: '' },
 ];
 
-const state = { stories: [], drafts: [], status: '', error: '', updated: 0, refreshing: false };
+const state = { stories: [], drafts: [], siteMarks: {}, status: '', error: '', updated: 0, refreshing: false };
 let file = '', ready = false;
 const flying = new Map();
 let refreshRun = null;
@@ -89,7 +89,7 @@ function publicStory(s) {
 }
 function publicDraft(d) {
   const { extra, ...rest } = d;
-  if (rest.posted) rest.posted = packPosted(rest.posted);
+  if (rest.posted) rest.posted = normalizePosted(rest.posted);
   return rest;
 }
 
@@ -112,6 +112,7 @@ export function snapshot() {
   return {
     stories: visibleStories().map(publicStory),
     drafts: state.drafts.map(publicDraft),
+    siteMarks: publicMarks(),
     status: state.status,
     error: state.error,
     updated: state.updated,
@@ -122,7 +123,10 @@ export function snapshot() {
 
 function save() {
   state.updated = Date.now();
-  const body = JSON.stringify({ stories: state.stories, drafts: state.drafts, status: state.status, error: state.error, updated: state.updated });
+  const body = JSON.stringify({
+    stories: state.stories, drafts: state.drafts, siteMarks: state.siteMarks,
+    status: state.status, error: state.error, updated: state.updated,
+  });
   try { if (file) fs.writeFileSync(file, body); } catch { /* disk is best effort */ }
   kvSet(KV_KEY, body).catch(() => {});
 }
@@ -140,11 +144,12 @@ export async function init(dataDir) {
   } catch { /* file copy stands */ }
   state.stories = Array.isArray(best?.stories) ? best.stories : [];
   state.drafts = Array.isArray(best?.drafts) ? best.drafts : [];
-  for (const d of state.drafts) if (d?.posted) d.posted = packPosted(d.posted);
   state.updated = best?.updated || 0;
   state.error = '';
   const now = Date.now();
   state.stories = state.stories.filter(s => s?.id && s?.title && now - (s.added || 0) < (s.origin === 'link' ? DAY : 7 * DAY));
+  for (const d of state.drafts) d.posted = normalizePosted(d.posted);
+  rebuildMarks();
   ready = true;
   for (const d of state.drafts) if (d.status === 'generating') kick(d);
   log(`facebook drafts: ${state.drafts.length}, stories: ${state.stories.length}`);
@@ -611,45 +616,187 @@ export function removeDraft(id) {
   const i = state.drafts.findIndex(d => d.id === id);
   if (i < 0) throw bad('Draft not found', 404);
   state.drafts.splice(i, 1);
+  rebuildMarks();
   save();
-  return { ok: true };
+  return { ok: true, siteMarks: publicMarks() };
 }
 
+// Pages the desk posts to. Colors live in the client (dark / light).
+const KNOWN = { APN: 'American Patriot News', TP: 'Trending Politics', CR: 'CR', CK: 'Clayton Keirns' };
+const ALIAS = { 'american patriot news': 'APN', 'trending politics': 'TP', 'clayton keirns': 'CK' };
 const ACCOUNT_ORDER = ['APN', 'TP', 'CR', 'CK'];
-const ACCOUNTS = new Set(ACCOUNT_ORDER);
-function postedAccountsOf(p) {
-  const accounts = [];
-  const add = a => {
-    const u = String(a || '').toUpperCase();
-    if (ACCOUNTS.has(u) && !accounts.includes(u)) accounts.push(u);
+const MARK_KEEP_MS = 14 * 864e5;
+
+export function normUrl(u) {
+  const raw = String(u || '').trim();
+  if (!raw) return '';
+  try {
+    const x = new URL(raw);
+    if (!/^https?:$/i.test(x.protocol)) return '';
+    let host = x.hostname.replace(/^www\./i, '').toLowerCase();
+    if (host === 'twitter.com' || host === 'mobile.twitter.com' || host === 'mobile.x.com') host = 'x.com';
+    const pathName = x.pathname.replace(/\/+$/, '');
+    const dropQuery = host === 'x.com';
+    const params = dropQuery ? [] : [...x.searchParams.entries()].filter(([k]) => !/^(utm_|fbclid$|gclid$|mc_|igshid$|si$|s$|t$|ref_src$|ref_url$)/i.test(k));
+    params.sort((a, b) => (a[0] === b[0] ? String(a[1]).localeCompare(String(b[1])) : a[0].localeCompare(b[0])));
+    const q = params.length ? '?' + params.map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&') : '';
+    return host + pathName + q;
+  } catch { return ''; }
+}
+
+function cleanLabel(s) {
+  return String(s || '').replace(/[\u0000-\u001f]/g, '').trim().replace(/\s+/g, ' ').slice(0, 40);
+}
+
+function siteFrom(raw, hint = {}) {
+  if (raw && typeof raw === 'object') {
+    if (raw.custom && raw.label) return siteFrom(raw.label, { forceCustom: true });
+    return siteFrom(raw.label || raw.name || raw.id || '', hint);
+  }
+  const text = cleanLabel(String(raw || '').replace(/^other:/i, ''));
+  if (!text) return null;
+  const up = text.toUpperCase();
+  if (!hint.forceCustom && KNOWN[up]) return { id: up, label: up, name: KNOWN[up], custom: false };
+  const alias = ALIAS[text.toLowerCase()];
+  if (!hint.forceCustom && alias) return { id: alias, label: alias, name: KNOWN[alias], custom: false };
+  return { id: 'other:' + text.toLowerCase(), label: text, name: text, custom: true };
+}
+
+function packPosted(sites, at) {
+  const list = [];
+  for (const raw of Array.isArray(sites) ? sites : []) {
+    const site = siteFrom(raw);
+    if (!site || list.some(s => s.id === site.id)) continue;
+    list.push({ ...site, at: Number(raw?.at) || Number(at) || Date.now() });
+  }
+  if (!list.length) return null;
+  const when = Number(at) || list[0].at || Date.now();
+  const known = ACCOUNT_ORDER.filter(a => list.some(s => s.id === a));
+  return {
+    at: when,
+    account: (list.find(s => !s.custom) || list[0]).label,
+    accounts: known,
+    postedAccounts: list.map(s => s.label),
+    postedSites: list,
   };
-  if (Array.isArray(p?.accounts)) p.accounts.forEach(add);
-  add(p?.account);
-  if (Array.isArray(p?.postedAccounts)) p.postedAccounts.forEach(add);
-  return ACCOUNT_ORDER.filter(a => accounts.includes(a));
 }
-function packPosted(p) {
-  if (!p?.at && !postedAccountsOf(p).length) return null;
-  const accounts = postedAccountsOf(p);
-  if (!accounts.length) accounts.push('APN');
-  return { at: Number(p.at) || Date.now(), account: accounts[0], accounts, postedAccounts: accounts };
+
+function normalizePosted(p) {
+  if (!p || typeof p !== 'object') return null;
+  const seeds = [];
+  if (Array.isArray(p.postedSites)) seeds.push(...p.postedSites);
+  if (Array.isArray(p.postedAccounts)) seeds.push(...p.postedAccounts.map(label => ({ label })));
+  if (Array.isArray(p.accounts)) seeds.push(...p.accounts);
+  if (p.account) seeds.push(p.account);
+  return packPosted(seeds, p.at);
 }
-export function setPosted(id, { posted, account }) {
+
+function markKeys(d) {
+  const keys = [];
+  if (d.storyId) keys.push('id:' + String(d.storyId).slice(0, 80));
+  const urls = [d.source?.url, d.source?.pubUrl, ...(d.sources || []).map(s => s.url)];
+  for (const u of urls) {
+    const n = normUrl(u);
+    if (n) keys.push('url:' + n.slice(0, 400));
+  }
+  return [...new Set(keys)];
+}
+
+function rebuildMarks() {
+  const next = {};
+  const now = Date.now();
+  for (const d of state.drafts) {
+    if (!d.posted?.postedSites?.length) continue;
+    if (now - (d.posted.at || 0) > MARK_KEEP_MS) continue;
+    const rec = {
+      draftId: d.id,
+      title: String(d.headline || d.source?.title || '').slice(0, 180),
+      at: d.posted.at,
+      postedAccounts: d.posted.postedAccounts,
+      postedSites: d.posted.postedSites,
+    };
+    for (const k of markKeys(d)) {
+      const prev = next[k];
+      if (!prev) { next[k] = rec; continue; }
+      const map = new Map();
+      for (const s of [...prev.postedSites, ...rec.postedSites]) map.set(s.id, s);
+      const postedSites = [...map.values()];
+      next[k] = {
+        ...rec,
+        at: Math.max(prev.at || 0, rec.at || 0),
+        postedSites,
+        postedAccounts: postedSites.map(s => s.label),
+      };
+    }
+  }
+  state.siteMarks = next;
+}
+
+function publicMarks() {
+  const out = {};
+  for (const [k, v] of Object.entries(state.siteMarks || {})) {
+    if (!v?.postedSites?.length) continue;
+    out[k] = {
+      draftId: String(v.draftId || '').slice(0, 40),
+      title: String(v.title || '').slice(0, 180),
+      at: Number(v.at) || 0,
+      postedAccounts: v.postedSites.map(s => s.label),
+      postedSites: v.postedSites,
+    };
+  }
+  return out;
+}
+
+function sitesFromBody(body) {
+  const out = [];
+  const push = raw => {
+    const site = siteFrom(raw);
+    if (site && !out.some(s => s.id === site.id)) out.push(site);
+  };
+  if (Array.isArray(body.accounts)) body.accounts.forEach(push);
+  if (Array.isArray(body.postedSites)) body.postedSites.forEach(push);
+  if (body.account) push(body.account);
+  if (body.site) push(body.site);
+  return out;
+}
+
+function postedResult(d, extra = {}) {
+  return { draft: publicDraft(d), siteMarks: publicMarks(), stories: visibleStories().map(publicStory), already: false, alreadySites: [], ...extra };
+}
+
+export function setPosted(id, body = {}) {
   const d = must(id);
-  const acct = account == null || account === '' ? '' : String(account).toUpperCase();
-  if (acct && !ACCOUNTS.has(acct)) throw bad('Choose APN, TP, CR, or CK.');
-  if (posted) {
-    const current = packPosted(d.posted) || { at: Date.now(), accounts: [] };
-    const next = acct || 'APN';
-    const accounts = ACCOUNT_ORDER.filter(a => current.accounts.includes(a) || a === next);
-    d.posted = { at: current.at || Date.now(), account: accounts[0], accounts, postedAccounts: accounts };
-  } else if (acct && d.posted) {
-    const accounts = postedAccountsOf(d.posted).filter(a => a !== acct);
-    d.posted = accounts.length ? { at: d.posted.at || Date.now(), account: accounts[0], accounts, postedAccounts: accounts } : null;
-  } else d.posted = null;
+  if (body.posted === false || body.op === 'unpost') {
+    const current = normalizePosted(d.posted);
+    if (body.account && current) {
+      const drop = siteFrom(body.account);
+      const left = current.postedSites.filter(s => s.id !== drop?.id);
+      d.posted = left.length ? packPosted(left, current.at) : null;
+    } else d.posted = null;
+    d.updated = Date.now();
+    rebuildMarks();
+    save();
+    return postedResult(d);
+  }
+  const incoming = sitesFromBody(body);
+  if (!incoming.length) throw bad('Choose APN, TP, CR, CK, or type a site name.');
+  const current = normalizePosted(d.posted);
+  const have = new Set((current?.postedSites || []).map(s => s.id));
+  for (const k of markKeys(d)) for (const s of state.siteMarks[k]?.postedSites || []) if (s?.id) have.add(s.id);
+  const alreadySites = incoming.filter(s => have.has(s.id)).map(s => s.label);
+  const added = incoming.filter(s => !have.has(s.id)).map(s => ({ ...s, at: Date.now() }));
+  if (!added.length) {
+    d.posted = current;
+    rebuildMarks();
+    save();
+    return postedResult(d, { already: true, alreadySites });
+  }
+  const postedSites = [...(current?.postedSites || []), ...added];
+  d.posted = packPosted(postedSites, current?.at || Date.now());
   d.updated = Date.now();
+  rebuildMarks();
   save();
-  return publicDraft(d);
+  return postedResult(d, { alreadySites, added: added.map(s => s.label) });
 }
 
 export function restore({ drafts } = {}) {
@@ -671,7 +818,7 @@ export function restore({ drafts } = {}) {
       graphic: packGraphic(raw.graphic),
       scheduleAt: String(raw.scheduleAt || '').slice(0, 40),
       scheduleNote: String(raw.scheduleNote || '').slice(0, 300),
-      posted: raw.posted?.at || postedAccountsOf(raw.posted).length ? packPosted(raw.posted) : null,
+      posted: normalizePosted(raw.posted),
       sources: Array.isArray(raw.sources) ? raw.sources.slice(0, 8) : [],
       created: Number(raw.created) || Date.now(),
       updated: Date.now(),
@@ -680,6 +827,9 @@ export function restore({ drafts } = {}) {
     state.drafts.push(d);
     n++;
   }
-  if (n) save();
+  if (n) {
+    rebuildMarks();
+    save();
+  }
   return snapshot();
 }
