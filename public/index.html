@@ -31,21 +31,31 @@
 </head>
 <body>
   <header class="appbar">
-    <div class="brand" id="brandHome" role="button" tabindex="0" title="Back to feeds"><img src="/icons/icon-192.png" alt="" width="30" height="30"><span>exx.grok</span></div>
-    <button id="clipTab" type="button" class="btn clip-tab" aria-pressed="false" aria-controls="clipView">✂ Clip</button>
-    <div class="search"><input id="q" type="search" placeholder="Filter all columns  ( / )" autocomplete="off" aria-label="Filter stories"></div>
-    <div class="bar-right">
-      <button type="button" id="linkBtn" class="btn link-btn">Link</button>
-      <button type="button" id="themeToggle" class="btn btn-ghost theme-toggle" aria-label="Switch to light mode" title="Switch to light mode">
-        <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
-        <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>
-      </button>
-      <span id="keys" class="keys" title="Which keys are set up"></span>
-      <span id="updated" class="muted small"></span>
-      <button id="install" class="btn btn-ghost" hidden title="Install as a Chrome app">⤓ Install app</button>
-      <button id="help" class="btn btn-ghost" title="Keyboard shortcuts (?)">?</button>
-      <a id="logout" class="btn btn-ghost" href="/logout" hidden>Log out</a>
+    <div class="appbar-main">
+      <div class="brand" id="brandHome" role="button" tabindex="0" title="Back to feeds"><img src="/icons/icon-192.png" alt="" width="30" height="30"><span>exx.grok</span></div>
+      <button id="clipTab" type="button" class="btn clip-tab" aria-pressed="false" aria-controls="clipView">✂ Clip</button>
+      <div class="search"><input id="q" type="search" placeholder="Filter all columns  ( / )" autocomplete="off" aria-label="Filter stories"></div>
+      <div class="bar-right">
+        <button type="button" id="linkBtn" class="btn link-btn">Link</button>
+        <button type="button" id="themeToggle" class="btn btn-ghost theme-toggle" aria-label="Switch to light mode" title="Switch to light mode">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>
+        </button>
+        <span id="keys" class="keys" title="Which keys are set up"></span>
+        <span id="updated" class="muted small"></span>
+        <button id="install" class="btn btn-ghost" hidden title="Install as a Chrome app">⤓ Install app</button>
+        <button id="help" class="btn btn-ghost" title="Keyboard shortcuts (?)">?</button>
+        <a id="logout" class="btn btn-ghost" href="/logout" hidden>Log out</a>
+      </div>
     </div>
+    <nav class="maker-nav" aria-label="Graphic makers">
+      <span class="maker-label">Graphic makers</span>
+      <button type="button" class="maker-tab" data-maker="collinhq" aria-pressed="false" aria-controls="makerView" title="CollinHQ Graphic Maker">CollinHQ</button>
+      <button type="button" class="maker-tab" data-maker="apn" aria-pressed="false" aria-controls="makerView" title="American Patriot News Graphic Maker">APN</button>
+      <button type="button" class="maker-tab" data-maker="trending-politics" aria-pressed="false" aria-controls="makerView" title="Trending Politics Graphic Maker">Trending Politics</button>
+      <span class="maker-sep" aria-hidden="true"></span>
+      <button type="button" class="maker-tab maker-tab-feeds active" data-maker="" aria-pressed="true" title="Back to news feeds">Feeds</button>
+    </nav>
   </header>
 
   <div id="notices" class="notices"></div>
@@ -122,6 +132,12 @@
         <p id="clipReadyEmpty" class="muted small">No clips ready yet. Prepare an MP4 and it will show up here.</p>
       </section>
     </div>
+  </section>
+
+  <section id="makerView" class="maker-view" hidden>
+    <iframe class="maker-frame" data-maker="collinhq" data-src="/makers/collinhq.html" title="CollinHQ Graphic Maker" allow="clipboard-write; clipboard-read" hidden></iframe>
+    <iframe class="maker-frame" data-maker="apn" data-src="/makers/apn.html" title="American Patriot News Graphic Maker" allow="clipboard-write; clipboard-read" hidden></iframe>
+    <iframe class="maker-frame" data-maker="trending-politics" data-src="/makers/trending-politics.html" title="Trending Politics Graphic Maker" allow="clipboard-write; clipboard-read" hidden></iframe>
   </section>
 
   <main id="feedView">
@@ -279,7 +295,7 @@
         <tr><td><kbd>S</kbd> <kbd>L</kbd></td><td>Generate short / long post for the selected card</td></tr>
         <tr><td><kbd>V</kbd></td><td>Generate video for the selected card</td></tr>
         <tr><td><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd></td><td>Publish (while typing in a draft)</td></tr>
-        <tr><td><kbd>Esc</kbd></td><td>Close a pop-up</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>Close a pop-up, or leave Clip / a graphic maker</td></tr>
       </table>
       <div class="dlg-actions"><button class="btn btn-strong">Got it</button></div>
     </form>
