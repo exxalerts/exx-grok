@@ -13,6 +13,8 @@ import * as Trends from './trends.js';
 import * as Auth from './auth.js';
 import * as Marks from './marks.js';
 import * as Clip from './clip.js';
+import * as XSheet from './xsheet.js';
+import * as FB from './fb.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const DATA = path.join(ROOT, 'data');
@@ -96,6 +98,7 @@ async function refreshNews() {
   await Promise.allSettled([refreshNational(), refreshLocal(), refreshPolitical()]);
   await refreshInternational();
   log(`news refreshed: ${state.national.length} national, ${state.local.length} local, ${state.political.length} political, ${state.international.length} international (${Date.now() - t0} ms)`);
+  try { FB.absorb([...state.national, ...state.local, ...state.political, ...state.international]); } catch { /* column not ready yet */ }
 }
 
 async function refreshX() {
@@ -153,8 +156,7 @@ async function refreshAll(force = false) {
     const now = Date.now();
     const jobs = [];
     if (force || now - state.updated.news >= cfg.newsMin * 60e3 - 5e3) jobs.push(refreshNews());
-    if (force || now - state.updated.x >= cfg.xFeedMin * 60e3 - 5e3) jobs.push(refreshX());
-    if ((force && !state.top) || now - state.updated.top >= cfg.topMin * 60e3 - 5e3) jobs.push(refreshTop());
+    // X 4 Hours and X 36 Hours come from the story sheet, so the paid X feed and Top 5 reads are not polled.
     if (force || now - state.updated.trends >= cfg.trendsMin * 60e3 - 5e3) jobs.push(refreshTrends());
     await Promise.allSettled(jobs);
   })();
@@ -184,9 +186,9 @@ function setupNotices() {
   const n = [];
   if (!envFileFound && !has.ai && !has.bearer) n.push({ level: 'warn', text: 'No .env file found. Copy .env.example to .env and add your keys, then restart (npm start). News still works without keys.' });
   if (!cfg.allowPublish) { n.push({ level: 'info', text: 'Shared version: posting to X is turned off here. Generate drafts, edit them and use Copy to post from your own account.' }); }
-  if (!has.ai) n.push({ level: 'warn', key: 'ai', text: 'AI key missing (AI_API_KEY): Generate short/long posts, the smart Local picks and video footage ideas are off. Get a key at console.x.ai.' });
-  if (!cfg.allowPublish) { if (!has.bearer) n.push({ level: 'warn', key: 'x', text: 'X_BEARER_TOKEN missing: the X feed, Top 5 and X trends are off.' }); }
-  else if (!has.bearer && !has.oauth1) n.push({ level: 'warn', key: 'x', text: 'X keys missing: the X feed and your live Top 5 are off, and Publish is disabled. Add X_BEARER_TOKEN and the four OAuth 1.0a keys from developer.x.com.' });
+  if (!has.ai) n.push({ level: 'warn', key: 'ai', text: 'AI key missing (AI_API_KEY): Generate short/long posts, Facebook write-ups, the smart Local picks and video footage ideas are off. Get a key at console.x.ai.' });
+  if (!cfg.allowPublish) { if (!has.bearer) n.push({ level: 'warn', key: 'x', text: 'X_BEARER_TOKEN missing: X trends are off. X 4 Hours and X 36 Hours still load from the story sheet.' }); }
+  else if (!has.bearer && !has.oauth1) n.push({ level: 'warn', key: 'x', text: 'X keys missing: X trends are off and Publish is disabled. X 4 Hours and X 36 Hours still load from the story sheet. Add X_BEARER_TOKEN and the four OAuth 1.0a keys from developer.x.com.' });
   else if (!has.oauth1) n.push({ level: 'warn', key: 'x', text: 'X OAuth 1.0a keys missing (X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET): Publish and media upload are disabled.' });
   if (cfg.dryRun && cfg.allowPublish) n.push({ level: 'info', text: 'DRY_RUN is on: Publish shows what would be posted but sends nothing to X.' });
   return n;
@@ -431,6 +433,61 @@ async function route(req, res) {
         return json(res, 200, { id: d.id, url: `https://x.com/${cfg.xUsername}/status/${d.id}` });
       } catch (e) { return json(res, e.status && e.status < 500 ? e.status : 502, { error: e.message }); }
     }
+
+    if (p === '/api/xsheet' && req.method === 'GET') return json(res, 200, await XSheet.ensure());
+    if (p === '/api/xsheet/refresh' && req.method === 'POST') {
+      const body = await readJson(req).catch(() => ({}));
+      const which = ['x4', 'x36', 'all'].includes(body.which) ? body.which : 'all';
+      return json(res, 200, await XSheet.refresh(which));
+    }
+    if (p === '/api/fb' && req.method === 'GET') return json(res, 200, FB.snapshot());
+    if (p === '/api/fb/refresh' && req.method === 'POST') {
+      return json(res, 200, await FB.refresh({ manual: true, pool: [...state.national, ...state.local, ...state.political, ...state.international] }));
+    }
+    if (p === '/api/fb/link' && req.method === 'POST') {
+      try { return json(res, 200, FB.createFromLink(await readJson(req))); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/from-story' && req.method === 'POST') {
+      try { return json(res, 200, { draft: FB.createFromStory((await readJson(req)).id) }); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/from-x' && req.method === 'POST') {
+      try { return json(res, 200, { draft: await FB.createFromX(await readJson(req)) }); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/drafts/save' && req.method === 'POST') {
+      const b = await readJson(req);
+      try { return json(res, 200, { draft: FB.updateDraft(b.id, b) }); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/drafts/regenerate' && req.method === 'POST') {
+      try { return json(res, 200, { draft: FB.regenerate((await readJson(req)).id) }); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/drafts/source' && req.method === 'POST') {
+      const b = await readJson(req);
+      try { return json(res, 200, await FB.addSource(b.id, b)); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/drafts/image' && req.method === 'POST') {
+      const b = await readJson(req);
+      try { return json(res, 200, { draft: FB.addImage(b.id, b.dataUrl) }); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/drafts/delete' && req.method === 'POST') {
+      try { return json(res, 200, FB.removeDraft((await readJson(req)).id)); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/drafts/posted' && req.method === 'POST') {
+      const b = await readJson(req);
+      try { return json(res, 200, { draft: FB.setPosted(b.id, b) }); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
+    if (p === '/api/fb/restore' && req.method === 'POST') {
+      try { return json(res, 200, FB.restore(await readJson(req))); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
     return json(res, 404, { error: 'not found' });
   }
 
@@ -459,7 +516,10 @@ server.listen(cfg.port, cfg.host, () => {
   }
   for (const n of setupNotices()) console.log('  ' + (n.level === 'warn' ? '! ' : '- ') + n.text);
   console.log('');
-  Marks.init(DATA).catch(e => log('posted marks init failed', e.message));
+  Marks.init(DATA).then(() => XSheet.init(DATA)).then(() => FB.init(DATA)).then(() => {
+    XSheet.start();
+    FB.start(() => [...state.national, ...state.local, ...state.political, ...state.international]);
+  }).catch(e => log('facebook init failed', e.message));
   refreshAll(true).catch(e => log('first refresh failed', e));
 });
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${cfg.port} is already in use. Change PORT in .env or close the other copy of the app.` : e); process.exit(1); });

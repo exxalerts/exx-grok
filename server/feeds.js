@@ -477,6 +477,23 @@ export async function bingLookup(title, src = '') {
   return v;
 }
 
+function pageImages(html, base, lead) {
+  const out = [];
+  const push = (u) => {
+    if (!u) return;
+    let abs = unescape(String(u));
+    try { abs = new URL(abs, base || undefined).href; } catch { return; }
+    if (!/^https?:/i.test(abs)) return;
+    if (/\.svg(\?|$)/i.test(abs) || /logo|icon|sprite|pixel|avatar|badge|1x1|spacer|emoji|favicon/i.test(abs)) return;
+    if (!out.includes(abs)) out.push(abs);
+  };
+  push(lead);
+  if (html) {
+    for (const m of html.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image(?::secure_url|:url)?|twitter:image(?::src)?)["'][^>]*content=["']([^"']+)["']/gi)) push(m[1]);
+    for (const m of html.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)) { if (out.length >= 6) break; push(m[1]); }
+  }
+  return out.slice(0, 6);
+}
 export async function articleMeta(url, { fresh = false, title = '', src = '' } = {}) {
   const c = meta.get(url);
   // fresh: used by Generate. Reuse a cached copy only if it already holds a full article body.
@@ -484,14 +501,14 @@ export async function articleMeta(url, { fresh = false, title = '', src = '' } =
   if (fresh && c?.data?.decodeError) gcache.delete(url);
   let real = url, decodeError = '';
   try { real = await decodeGoogleNews(url); } catch (e) { decodeError = String(e.message || e); }
-  let data = { url: real, image: '', description: '', paragraphs: [], blocked: false };
+  let data = { url: real, image: '', images: [], title: '', description: '', paragraphs: [], blocked: false };
   if (decodeError && title) { // look the story up elsewhere: the publisher URL if Bing has the same outlet, else just its photo
     const b = await bingLookup(title, src).catch(() => null);
     if (b?.same && b.url && !/msn\.com/.test(b.url)) { real = b.url; decodeError = ''; data.fallbackImage = b.image; data.via = 'bing'; }
     else if (b?.image) data.fallbackImage = b.image;
   }
   if (decodeError) { // a Google News page only carries Google's own logo, so don't show it as the story photo
-    data = { ...data, blocked: true, decodeError, image: data.fallbackImage || '' };
+    data = { ...data, blocked: true, decodeError, image: data.fallbackImage || '', images: data.fallbackImage ? [data.fallbackImage] : [] };
     if (data.image) { meta.set(url, { t: Date.now() - 4 * 3600e3, data }); return data; } // keep the photo 2h, retry the article later
     meta.set(url, { t: Date.now() - 6 * 3600e3 + 5 * 60e3, data }); // retry after 5 minutes
     console.warn('google news decode failed:', decodeError);
@@ -504,7 +521,10 @@ export async function articleMeta(url, { fresh = false, title = '', src = '' } =
     if (image && !/^https?:/.test(image)) { try { image = new URL(image, finalUrl).href; } catch { image = ''; } }
     if (!image && ok) image = ldImage(html);
     if (!image) image = data.fallbackImage || '';
-    data = { ...data, url: finalUrl, image, description: ok ? metaTag(html, ['og:description', 'description', 'twitter:description']) : '', paragraphs: ok ? ex.paragraphs : [], via: ex.via };
+    const images = pageImages(ok ? html : '', finalUrl, image);
+    let pageTitle = ok ? metaTag(html, ['og:title', 'twitter:title']) : '';
+    pageTitle = pageTitle.replace(/\s+[-–—|]\s+[^|–—-]{2,48}$/, '').trim();
+    data = { ...data, url: finalUrl, image, images, title: pageTitle, description: ok ? metaTag(html, ['og:description', 'description', 'twitter:description']) : '', paragraphs: ok ? ex.paragraphs : [], via: ex.via };
   } catch (e) { data.blocked = true; data.error = String(e.message || e); }
   meta.set(url, { t: Date.now(), data });
   if (meta.size > 1500) meta.delete(meta.keys().next().value);
