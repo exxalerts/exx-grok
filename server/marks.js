@@ -75,3 +75,12 @@ export async function set(id, posted, title = '') {
   saveFile();
   return marks.get(id) || null;
 }
+
+export async function kvGet(key) {
+  if (!url) return null;
+  try { const v = await cmd(['GET', key]); return v == null ? null : String(v); } catch { return null; }
+}
+export async function kvSet(key, value) {
+  if (!url) return false;
+  try { await cmd(['SET', key, String(value)]); return true; } catch { return false; }
+}

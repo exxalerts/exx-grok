@@ -68,7 +68,7 @@ function renderStatus() {
   const s = S.status;
   const k = $('#keys'); k.replaceChildren(
     h('span', { class: 'key' + (s.keys.ai ? ' on' : ''), title: s.keys.ai ? 'AI writing on (' + s.model + ')' : 'AI key missing' }, 'AI'),
-    h('span', { class: 'key' + (s.keys.xRead ? ' on' : ''), title: s.keys.xRead ? 'X reads on' : 'X read keys missing' }, 'X feed'),
+    h('span', { class: 'key' + (s.keys.xRead ? ' on' : ''), title: s.keys.xRead ? 'X trends on' : 'X read keys missing' }, 'X'),
     s.publish === false ? h('span', { class: 'key', title: 'Posting to X is off on this shared version' }, 'Publish off') :
     h('span', { class: 'key' + (s.keys.xPost ? ' on' : ''), title: s.keys.xPost ? (s.dryRun ? 'Publish in DRY RUN' : 'Publishing on') : 'X posting keys missing' }, s.dryRun ? 'Publish (dry run)' : 'Publish'));
   $('#notices').replaceChildren(...s.notices.map(n => h('div', { class: 'notice ' + n.level }, n.text)));
@@ -78,6 +78,7 @@ function renderStatus() {
 
 // ---------- top 5 ----------
 function renderTop() {
+  if (!$('#top')) return;
   const f = S.feeds;
   $('#topNote').textContent = f.topLive ? `Ranked by likes + reposts + replies over the last 7 days (${f.topScanned} posts checked).`
     : f.topError && f.topError !== 'NO_KEYS' ? 'Could not load live posts: ' + f.topError + ' Showing the Nov 23 snapshot.' : 'Snapshot from Nov 23. Add X keys to make this live.';
@@ -186,12 +187,6 @@ function renderColumns(only) {
     fill('int', (f.international || []).filter(matches));
     const idown = Object.entries(f.internationalStatus || {}).filter(([, v]) => !v.ok).map(([k]) => k);
     $('#m-int').textContent = f.internationalError || (idown.length ? `Couldn't reach: ${idown.join(', ')}. They'll be retried on the next refresh.` : '');
-  }
-  if (want('x')) {
-    fill('x', f.x.filter(matches), { horizontal: true, resetScroll: true });
-    const st = S.status;
-    $('#m-x').textContent = f.xError === 'NO_KEYS' ? 'Add your X API keys to .env to load posts from ' + st.accounts.map(a => '@' + a).join(', ') + '.'
-      : f.xError ? 'X feed error: ' + f.xError : Object.keys(f.xErrors || {}).length ? 'Some accounts failed: ' + Object.entries(f.xErrors).map(([k, v]) => `@${k} (${v})`).join('; ') : '';
   }
 }
 function fill(col, items, opts = {}) {
@@ -412,7 +407,7 @@ async function loadFeeds() {
   const f = await api('/api/feeds');
   const changed = JSON.stringify(f.updated) !== JSON.stringify(S.feeds?.updated);
   S.feeds = f;
-  if (changed || !S.lastUpdated) { renderTrending(); renderTop(); renderColumns(); }
+  if (changed || !S.lastUpdated) { renderTrending(); renderColumns(); }
   S.lastUpdated = Math.max(f.updated.news || 0, f.updated.x || 0, f.updated.trends || 0, f.updated.national || 0, f.updated.local || 0, f.updated.political || 0, f.updated.international || 0);
   renderUpdated();
   paintAllPosted();
@@ -440,7 +435,10 @@ function renderUpdated() {
     const el = $('#updated');
     if (el) { el.textContent = `Updated ${hm}`; el.title = `Last automatic refresh ${ago(last)} · next in ${Math.max(0, Math.ceil(next / 60e3))}m`; }
   }
-  document.querySelectorAll('.col-refresh').forEach(b => { if (!b.disabled) b.title = refreshTitle(b.dataset.col); });
+  document.querySelectorAll('.col-refresh').forEach(b => {
+    if (['facebook', 'x4', 'x36'].includes(b.dataset.col)) return;
+    if (!b.disabled) b.title = refreshTitle(b.dataset.col);
+  });
 }
 
 // Re-render only the requested column, leaving other columns and their scroll position alone.
@@ -485,10 +483,11 @@ async function refreshCol(col) {
 }
 
 function refreshFocused() {
-  const el = S.sel ? S.cards.get(S.sel)?.el : null;
-  const host = el?.closest('[id^="col-"], #trending, .top5');
-  const map = { 'col-nat': 'national', 'col-loc': 'local', 'col-pol': 'political', 'col-int': 'international', 'col-x': 'x', trending: 'trends' };
-  const col = host?.classList.contains('top5') ? 'top' : map[host?.id];
+  const el = S.sel ? S.cards.get(S.sel)?.el : document.activeElement;
+  const host = el?.closest?.('[id^="col-"], #trending, #x4');
+  const map = { 'col-nat': 'national', 'col-loc': 'local', 'col-pol': 'political', 'col-int': 'international', 'col-x36': 'x36', 'x4': 'x4', 'col-fb': 'facebook', trending: 'trends' };
+  const col = map[host?.id];
+  if (col === 'x4' || col === 'x36' || col === 'facebook') { window.__exxRefresh?.(col); return; }
   if (col) refreshCol(col);
 }
 
@@ -524,7 +523,7 @@ document.addEventListener('keydown', e => {
   if (k === '?') { $('#helpDlg').showModal(); return; }
   if (inClip || inMaker) return; // keep feed shortcuts inactive while Clip or a graphic maker is open
   if (k === 'r') refreshFocused();
-  else if (['1', '2', '3', '4', '5'].includes(k)) { const col = ['nat', 'loc', 'pol', 'int', 'x'][+k - 1]; const first = $('#b-' + col + ' .card'); $('#col-' + col).scrollIntoView({ behavior: 'smooth', block: 'start' }); if (first) select(first.dataset.id); }
+  else if (['1', '2', '3', '4', '5'].includes(k)) { const col = ['nat', 'loc', 'pol', 'int', 'x36'][+k - 1]; const first = $('#b-' + col + ' .card'); $('#col-' + col)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (first && S.cards.get(first.dataset.id)) select(first.dataset.id); }
   else if (k === 'j') move(1); else if (k === 'k') move(-1);
   else if ((k === 's' || k === 'l') && S.sel) generate(S.sel, k === 's' ? 'short' : 'long');
   else if (k === 'v' && S.sel) { const d = draftOf(S.sel); openVideo(S.cards.get(S.sel).item, d, { api, toast, imgUrl, setMedia: f => setMedia(S.sel, f), status: S.status }); }
@@ -534,7 +533,12 @@ let qT; $('#q').addEventListener('input', e => {
   if (document.body.classList.contains('maker-open')) setMakerOpen('');
   clearTimeout(qT); qT = setTimeout(() => { S.q = e.target.value; renderTrending(); renderColumns(); }, 120);
 });
-document.addEventListener('click', e => { const b = e.target.closest('.col-refresh'); if (b) { e.preventDefault(); refreshCol(b.dataset.col); } });
+document.addEventListener('click', e => {
+  const b = e.target.closest('.col-refresh');
+  if (!b || ['facebook', 'x4', 'x36'].includes(b.dataset.col)) return;
+  e.preventDefault();
+  refreshCol(b.dataset.col);
+});
 $('#help').addEventListener('click', () => $('#helpDlg').showModal());
 
 // ---------- light / dark theme ----------
@@ -570,7 +574,6 @@ window.addEventListener('appinstalled', () => { $('#install').hidden = true; toa
 // ---------- boot ----------
 async function boot() {
   for (const col of ['nat', 'loc', 'pol', 'int']) $('#b-' + col).replaceChildren(...Array.from({ length: 3 }, () => h('div', { class: 'skeleton' })));
-  $('#b-x')?.replaceChildren(...Array.from({ length: 4 }, () => h('div', { class: 'skeleton' })));
   for (const plat of TREND_PLATFORMS) $('#b-trend-' + plat)?.replaceChildren(h('div', { class: 'trend-empty muted' }, 'Loading…'));
   renderChips();
   try { S.status = await api('/api/status'); renderStatus(); }

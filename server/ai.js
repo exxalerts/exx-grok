@@ -1,6 +1,7 @@
 // AI writing via any OpenAI-compatible Chat Completions API (xAI by default).
 import { cfg, has } from './env.js';
 import { STYLE_FINDINGS, SHORT_EXAMPLES, LONG_EXAMPLES, RULES_SHORT, RULES_LONG, CENSOR } from './style.js';
+import { finishPost } from './fbstyle.js';
 
 export async function chat(messages, opts = {}) {
   // xAI sometimes answers 429 "at capacity" or 503 for a few seconds: wait and try twice more before giving up.
@@ -307,4 +308,113 @@ Return JSON: {"picks":[{"i":<index>,"why":"<max 14 words: why it fits @EXXAlerts
 ${list.map((c, i) => `${i} | ${c.title} | ${c.volume || '—'} | ${c.news || ''}`).join('\n')}`;
   const out = parseJson(await chat([{ role: 'system', content: 'You are a sharp social news editor. Reply with JSON only. Never invent statistics.' }, { role: 'user', content: prompt }], { json: true, temperature: 0.3, max_tokens: 1200 }));
   return (out?.picks || []).filter(p => Number.isInteger(p.i) && list[p.i]);
+}
+
+// ---- American Patriot News long Facebook posts (story voice, not the X house style) ----
+const FB_SYSTEM = `You write long Facebook posts for the American Patriot News page.
+Voice: a storyteller talking to a friend. Informative, animated, conversational, never a wire-service lead, never corporate, never AI-sounding.
+You only use facts from the material. You never invent names, ages, numbers, quotes, or outcomes.
+Reply with JSON only.`;
+
+const FB_EXAMPLES = `EXAMPLE (match the rhythm and paragraph size, never the facts):
+Amazon is planning to leave Zohran Mamdani ran NYC and could cause 5,000 people to LOSE their jobs!
+
+The New York City Council just voted 41 to 8 to pass the Delivery Protection Act, and Mayor Zohran Mamdani has promised to sign it.
+
+The bill targets how Amazon gets packages to doors across the city. Companies running last mile delivery sites would need a city license, and Amazon could no longer control the contractor firms that drive its branded vans the way it does now.
+
+Under the revised plan, Amazon has four choices. It can hire drivers directly, use established carriers, rely on gig workers through its Flex program, or keep its partners only if they truly run on their own, with no Amazon say over routes, hiring, firing, or discipline.
+
+CEO Andy Jassy warned the rules would also bar Amazon from having a say in driver pay or from putting its technology in the vans, while a city agency could suspend operations over rules he called "so vague."
+
+Then came the threat New Yorkers were waiting on. Jassy said Amazon will "almost surely" move its delivery operations out of the city if the bill becomes law, and Amazon said it "won't make economic, practical, or safety sense to serve New York City from inside the city any longer."
+
+Amazon says 5,000 workers could lose their jobs and more than 40 small businesses could be hurt, with a possible fee of up to about $5 per order.
+
+EXAMPLE:
+Agriculture Secretary Brooke Rollins was BLOCKED from sending Christian holiday emails and vows to fight it all the way to the Supreme Court!
+
+Agriculture Secretary Brooke Rollins sent messages to USDA staff for Christmas and Easter, calling Jesus Christ "our Savior" and "our risen Lord."
+
+That sparked a lawsuit in May from the National Federation of Federal Employees and several multifaith and nonreligious employees, who accused her of promoting Christianity to workers under her.
+
+In November, U.S. District Judge Trina Thompson sided with them, issuing a preliminary injunction that bars Rollins from using her official email to send religious messages. Thompson said the emails likely violated the First Amendment's Establishment Clause, and last week she refused to pause her order during the appeal.
+
+Rollins says she forced nothing on anyone.
+
+"I'm not forcing anyone to go to church with me. I'm not forcing people to bring their Bibles to work. Like, this is just me thanking God, thanking USDA, thanking America for all of our blessings," Rollins said.
+
+Speaking Tuesday on "The Riley Gaines Show," she pointed to presidents from George Washington to Abraham Lincoln to Barack Obama who invoked God in official remarks.
+
+Now she is not backing down.
+
+"We're on our way for a stay and up to the Supreme Court, and we'll see what happens. But I'm very proud. I would do it again, and we'll continue to," Rollins told Gaines.
+
+She called the fight an honor and said no one was being coerced.`;
+
+function fbMaterial(item, art) {
+  const lines = [];
+  if (item.kind === 'x') lines.push('This source is an X post. The post text below is the full post. Retell it. Do not paste it.');
+  else lines.push('This source is a news article. Retell it in your own words. Do not paste it.');
+  if (item.src) lines.push('Account or outlet (do not name the outlet or the author in the post): ' + item.src);
+  if (item.dateText) lines.push('When it was posted: ' + item.dateText);
+  lines.push('Source title or post text:\n' + (item.title || ''));
+  if (art?.tweet && art.tweet !== item.title) lines.push('Full post:\n' + art.tweet);
+  if (item.summary) lines.push('Summary:\n' + item.summary);
+  if (art?.description) lines.push('Description:\n' + art.description);
+  if (art?.paragraphs?.length) lines.push('Article text:\n' + art.paragraphs.join('\n\n'));
+  if (art?.coverage?.paragraphs?.length) lines.push('Other reporting on the same story:\n' + art.coverage.paragraphs.join('\n\n'));
+  if (art?.research) lines.push('Research notes:\n' + art.research);
+  if (item.notes) lines.push('Editor notes pasted with the link:\n' + item.notes);
+  if (item.extra) lines.push('Extra source material:\n' + item.extra);
+  return lines.join('\n\n').slice(0, 22000);
+}
+
+export async function generateFacebookPost(item, art) {
+  const sourceTitle = [item.title, art?.tweet].filter(Boolean).join('\n');
+  const rules = `Write ONE Facebook post as JSON: {"headline":"...","paragraphs":["..."]}
+Rules:
+- Total length 150 to 300 words, aim 175 to 245, counting the headline.
+- 8 to 12 short paragraphs after the headline. Each paragraph is 1 or 2 sentences. No walls of text.
+- This is a STORY, not a news article. Open the body on a scene, a person with something at stake, or an expectation you are about to flip. Do not open with an inverted-pyramid news lead ("Officials announced", "According to reports").
+- Tell it in time order. Short turning points. Land the payoff between 60 and 90 percent of the way through. The last paragraph is one sharp kicker line.
+- headline: original hook, related to the story, never a copy of the source headline. Sentence case (capitalize the first word, proper names, and acronyms only). Use 1 or 2 ALL-CAPS emphasis words where they punch (LOSE, BLOCKED, DANGER). Never capitalize every word.
+- Direct quotes must be word for word. Paraphrase everything else.
+- Never use an em dash or an en dash. Use periods, commas, or parentheses.
+- No hashtags. No emojis. No outlet credit. No author credit. No "according to" a website. No URLs.
+- Censor profanity and these sensitive words with an asterisk: fuck -> f*ck, shit -> sh*t, suicide -> su*cide, bitch -> b*tch. Keep the rest of the word and the original capitalization.
+- Use numerals for numbers. Do not invent a fact that is not in the material.
+
+${FB_EXAMPLES}`;
+  const ask = rules + '\n\nMATERIAL:\n' + fbMaterial(item, art) + '\n\nReturn JSON only.';
+  const once = async extra => {
+    const raw = await chat([
+      { role: 'system', content: FB_SYSTEM },
+      { role: 'user', content: ask + (extra || '') },
+    ], { json: true, temperature: 0.7, max_tokens: 1800 });
+    const parsed = parseJson(raw) || plainFb(raw);
+    const headline = String(parsed.headline || parsed.hook || '').slice(0, 400);
+    const paragraphs = Array.isArray(parsed.paragraphs) ? parsed.paragraphs.map(p => String(p)) : [];
+    return finishPost(headline, paragraphs, sourceTitle);
+  };
+  let post = await once();
+  const cmp = sourceTitle.split(/\s+/).length > 24 ? sourceTitle.split(/\s+/).slice(0, 16).join(' ') : sourceTitle.split('\n')[0];
+  const overlap = headlineOverlap(post.headline, cmp);
+  if (post.words < 150 || post.words > 300 || overlap >= 6 || post.paragraphs.length < 8) {
+    const why = [
+      post.words < 150 ? `Too short (${post.words} words). Add the missing turns until you are between 175 and 245 words.` : '',
+      post.words > 300 ? `Too long (${post.words} words). Cut to between 175 and 245 words.` : '',
+      overlap >= 6 ? 'The headline still copies the source. Write a new hook.' : '',
+      post.paragraphs.length < 8 ? 'Use 8 to 12 short paragraphs.' : '',
+    ].filter(Boolean).join(' ');
+    const again = await once(`\n\nYour previous draft missed the spec (${why}). Headline was: ${post.headline}\nRewrite the whole post.`);
+    if (again.words >= 120 && again.headline) post = again;
+  }
+  if (!post.headline || post.words < 40) throw new Error('The write-up came back empty. Try Regenerate.');
+  return post;
+}
+
+function plainFb(raw) {
+  const lines = String(raw || '').split(/\n+/).map(s => s.replace(/^["\s]+|["\s]+$/g, '').trim()).filter(Boolean);
+  return { headline: lines[0] || '', paragraphs: lines.slice(1) };
 }

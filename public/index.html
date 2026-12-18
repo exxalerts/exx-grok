@@ -24,8 +24,10 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=League+Spartan:wght@600;700&display=swap">
   <link rel="stylesheet" href="/app.css">
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/fb.js"></script>
 </head>
 <body>
   <header class="appbar">
@@ -34,6 +36,7 @@
       <button id="clipTab" type="button" class="btn clip-tab" aria-pressed="false" aria-controls="clipView">✂ Clip</button>
       <div class="search"><input id="q" type="search" placeholder="Filter all columns  ( / )" autocomplete="off" aria-label="Filter stories"></div>
       <div class="bar-right">
+        <button type="button" id="linkBtn" class="btn link-btn">Link</button>
         <button type="button" id="themeToggle" class="btn btn-ghost theme-toggle" aria-label="Switch to light mode" title="Switch to light mode">
           <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 14.5A8.5 8.5 0 1 1 9.5 3 7 7 0 0 0 21 14.5z"/></svg>
@@ -138,15 +141,41 @@
   </section>
 
   <main id="feedView">
-    <section class="top5">
-      <div class="section-head"><h2>Top 5 posts this week</h2><span id="topNote" class="muted small"></span><span class="col-head-right"><button type="button" class="col-refresh" data-col="top" title="Refresh Top 5" aria-label="Refresh Top 5"><span class="ico">↻</span></button><span class="count" id="n-top">5</span></span></div>
-      <div id="top" class="top-grid"></div>
+    <section class="post-drafts" id="postDrafts">
+      <div class="section-head">
+        <h2>Post Drafts</h2>
+        <span id="draftNote" class="muted small"></span>
+        <span class="col-head-right">
+          <div class="posted-wrap">
+            <button type="button" id="postedBtn" class="btn btn-ghost" aria-expanded="false" aria-controls="postedPanel">Posted (0)</button>
+            <div id="postedPanel" class="posted-panel" hidden></div>
+          </div>
+          <span class="count" id="n-drafts">0</span>
+        </span>
+      </div>
+      <div id="b-drafts" class="draft-grid"></div>
+    </section>
+
+    <section class="x4" id="x4">
+      <div class="section-head">
+        <h2>X 4 Hours</h2>
+        <span id="x4Note" class="muted small"></span>
+        <span class="col-head-right"><button type="button" class="col-refresh" data-col="x4" title="Refresh X 4 Hours" aria-label="Refresh X 4 Hours"><span class="ico">↻</span></button><span class="count" id="n-x4">0</span></span>
+      </div>
+      <div class="col-msg" id="m-x4"></div>
+      <div id="b-x4" class="x4-grid"></div>
     </section>
 
     <section class="filters">
       <div id="srcChips" class="chips" role="toolbar" aria-label="National source filter"></div>
     </section>
 
+    <div class="dash-grid">
+    <div class="col" data-tone="fbp" id="col-fb">
+      <div class="col-head"><span>Facebook Posts</span><span class="col-head-right"><button type="button" class="col-refresh" data-col="facebook" title="Refresh Facebook Posts" aria-label="Refresh Facebook Posts"><span class="ico">↻</span></button><span class="count" id="n-fb">0</span></span></div>
+      <div class="col-msg" id="m-fb"></div>
+      <div class="col-body" id="b-fb" tabindex="-1"></div>
+    </div>
     <section class="columns">
       <div class="col" data-tone="nat" id="col-nat">
         <div class="col-head"><span>National news</span><span class="col-head-right"><button type="button" class="col-refresh" data-col="national" title="Refresh National news" aria-label="Refresh National news"><span class="ico">↻</span></button><span class="count" id="n-nat">0</span></span></div>
@@ -170,11 +199,12 @@
         <div class="col-body" id="b-int" tabindex="-1"></div>
       </div>
     </section>
+    </div>
 
-    <section class="x-box col" data-tone="x" id="col-x">
-      <div class="col-head"><span>X feed</span><span class="col-head-right"><button type="button" class="col-refresh" data-col="x" title="Refresh X feed" aria-label="Refresh X feed"><span class="ico">↻</span></button><span class="count" id="n-x">0</span></span></div>
-      <div class="col-msg" id="m-x"></div>
-      <div class="x-grid" id="b-x" tabindex="-1"></div>
+    <section class="x-box col" data-tone="x" id="col-x36">
+      <div class="col-head"><span>X 36 Hours</span><span class="col-head-right"><button type="button" class="col-refresh" data-col="x36" title="Refresh X 36 Hours" aria-label="Refresh X 36 Hours"><span class="ico">↻</span></button><span class="count" id="n-x36">0</span></span></div>
+      <div class="col-msg" id="m-x36"></div>
+      <div class="x-grid" id="b-x36" tabindex="-1"></div>
     </section>
 
     <section class="trending" id="trending">
@@ -260,7 +290,7 @@
       <table class="keys-table">
         <tr><td><kbd>/</kbd></td><td>Search / filter</td></tr>
         <tr><td><kbd>R</kbd></td><td>Refresh the column you are in</td></tr>
-        <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd></td><td>Jump to National / Local / Political / International / X feed</td></tr>
+        <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> <kbd>5</kbd></td><td>Jump to National / Local / Political / International / X 36 Hours</td></tr>
         <tr><td><kbd>J</kbd> <kbd>K</kbd></td><td>Next / previous card</td></tr>
         <tr><td><kbd>S</kbd> <kbd>L</kbd></td><td>Generate short / long post for the selected card</td></tr>
         <tr><td><kbd>V</kbd></td><td>Generate video for the selected card</td></tr>
