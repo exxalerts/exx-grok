@@ -124,7 +124,7 @@ Posts over 280 characters (long posts) only work if @EXXAlerts has **X Premium**
 ## Good to know
 - AP and some other sites block automated readers, so a few cards show without a photo or summary. Drafts for those are written from the headline. Always check names and numbers before posting.
 - Your keys stay in `.env`. Never share that file or paste keys in chat. Anyone with those keys can post as @EXXAlerts.
-- For local use, the app stays on this computer (localhost) unless you set `HOST` and `APP_PASSWORD`.
+- For local use, the app stays on this computer (localhost) unless you set `HOST`. Leave `APP_PASSWORD` blank to run with no login screen.
 - Settings you can change in `.env`: the shared password, refresh times, the accounts in the X feed, the port, and the AI model.
 
 ---
@@ -144,7 +144,7 @@ SESSION_SECRET=another-long-random-string
 
 `SESSION_SECRET` keeps people signed in across restarts. If you skip it, everyone has to log in again whenever the app restarts. Restart the app after you save the file.
 
-On your own computer, that only adds a login screen at http://localhost:5177. To put the app on the internet, host it with the steps below. The app will not listen on a public address unless `APP_PASSWORD` is set.
+On your own computer, that only adds a login screen at http://localhost:5177. To put the app on the internet, host it with the steps below. Leave `APP_PASSWORD` blank if you want the hosted link to open with no login.
 
 ### 2. Host it (recommended: Render, free)
 
@@ -161,14 +161,14 @@ The included `Dockerfile` and `render.yaml` are set up for [Render](https://rend
 2. Sign up at [render.com](https://render.com) and log in.
 3. Click **New**, then **Blueprint**. Connect the private GitHub repo. Render reads `render.yaml` and creates a free web service named `exx-grok`.
 4. When Render asks for secret environment variables (they are marked so they are not stored in the file), paste:
-   - `APP_PASSWORD` — the shared team password
-   - `SESSION_SECRET` — a long random string
+   - `APP_PASSWORD` — the shared team password, or leave it blank for a public link with no login
+   - `SESSION_SECRET` — a long random string (only needed when `APP_PASSWORD` is set)
    - `AI_API_KEY`
    - `X_BEARER_TOKEN`, `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`
-5. Deploy. When it finishes, Render gives you a link like `https://exx-grok.onrender.com`. That is the link you share. Send coworkers the password in a separate message, not in the same place as the link if you can help it.
+5. Deploy. When it finishes, Render gives you a link like `https://exx-grok.onrender.com`. That is the link you share. If you set a password, send it in a separate message, not in the same place as the link if you can help it.
 
 To run it only on your Mac instead, see "Other hosting options" in the notes that came with this build, or keep using http://localhost:5177.
 
 ### 3. What coworkers do
 
-Open the link in Chrome, type the shared password, and click **Log in**. They can install it as a Chrome app from the button in the top bar. Click **Log out** when they are done on a shared computer.
+Open the link in Chrome. If a password is set, type it and click **Log in**. They can install it as a Chrome app from the button in the top bar. Click **Log out** when they are done on a shared computer. The **Log out** button stays hidden when no password is set.

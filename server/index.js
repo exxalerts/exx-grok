@@ -235,6 +235,9 @@ async function route(req, res) {
     if (!Auth.readSession(req)) {
       return redirect(res, '/login');
     }
+  } else if (p === '/login' || p === '/logout') {
+    // Password auth is off: keep Render's GET /login health check happy and skip the login screen.
+    return redirect(res, '/');
   }
 
   if (p.startsWith('/api/')) {
@@ -505,17 +508,14 @@ async function route(req, res) {
 const server = http.createServer((req, res) => {
   route(req, res).catch(e => { log('error', req.url, e.message); if (!res.headersSent) json(res, e.code === 413 ? 413 : 500, { error: e.message }); });
 });
-const loopback = h => /^(127\.0\.0\.1|localhost|::1)$/i.test(h);
-if (!cfg.appPassword && !loopback(cfg.host)) {
-  console.error('Refusing to listen on ' + cfg.host + ' without APP_PASSWORD. Set a shared password before binding to a public address, or leave HOST unset to stay on localhost.');
-  process.exit(1);
-}
 server.listen(cfg.port, cfg.host, () => {
   const localUrl = `http://localhost:${cfg.port}`;
   console.log(`\n  exx.grok is running.\n  Open in Chrome:  ${localUrl}\n  Listening on ${cfg.host}:${cfg.port}\n`);
   if (Auth.authEnabled()) {
     console.log('  Password protection is on. Coworkers will need the shared password to sign in.');
     if (Auth.usedGeneratedSecret()) console.log('  ! SESSION_SECRET is not set; everyone will be signed out when the app restarts. Set SESSION_SECRET in .env for a stable hosted link.');
+  } else {
+    console.log('  Password protection is off. Anyone who can open this address can use the dashboard.');
   }
   for (const n of setupNotices()) console.log('  ' + (n.level === 'warn' ? '! ' : '- ') + n.text);
   console.log('');

@@ -34,7 +34,7 @@ function isContainer() {
 
 function defaultHost() {
   if (e('HOST')) return e('HOST');
-  if (e('APP_PASSWORD') && isContainer()) return '0.0.0.0';
+  if (isContainer()) return '0.0.0.0';
   return '127.0.0.1';
 }
 

@@ -6,6 +6,7 @@ services:
     runtime: docker
     plan: free
     dockerfilePath: ./Dockerfile
+    # GET /login returns 200 when APP_PASSWORD is set, or 302 to / when it is blank.
     healthCheckPath: /login
     envVars:
       - key: HOST
