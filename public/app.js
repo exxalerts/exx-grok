@@ -618,7 +618,14 @@ $('#brandHome').addEventListener('keydown', e => {
 });
 
 // ---------- graphic makers (same-origin iframes) ----------
-const MAKERS = { collinhq: 1, apn: 1, 'trending-politics': 1 };
+const MAKERS = { collinhq: 1, treyhq: 1, claytonhq: 1 };
+const MAKER_ALIAS = { apn: 'treyhq', 'trending-politics': 'claytonhq' };
+
+function rewriteMakerAlias() {
+  const next = MAKER_ALIAS[location.hash.slice(1)];
+  if (!next) return;
+  history.replaceState(null, '', location.pathname + location.search + '#' + next);
+}
 let makerId = '';
 
 function makerFrames() { return [...document.querySelectorAll('.maker-frame')]; }
@@ -668,9 +675,11 @@ document.querySelector('.maker-nav').addEventListener('click', e => {
   setMakerOpen(makerId === id ? '' : id);
 });
 window.addEventListener('hashchange', () => {
+  rewriteMakerAlias();
   const id = MAKERS[location.hash.slice(1)] ? location.hash.slice(1) : '';
   if (id !== makerId) setMakerOpen(id);
 });
+rewriteMakerAlias();
 if (MAKERS[location.hash.slice(1)]) setMakerOpen(location.hash.slice(1));
 
 function clipShowErr(msg) {

@@ -353,8 +353,8 @@ html[data-theme="light"] .clip-tab { color: #9f1239; background: rgb(var(--red) 
   transition: background .15s, box-shadow .15s, transform .05s;
 }
 .maker-tab[data-maker="collinhq"] { --accent: 149 23 29; }
-.maker-tab[data-maker="apn"] { --accent: 191 87 0; }
-.maker-tab[data-maker="trending-politics"] { --accent: 30 64 175; }
+.maker-tab[data-maker="treyhq"] { --accent: 191 87 0; }
+.maker-tab[data-maker="claytonhq"] { --accent: 30 64 175; }
 .maker-tab[data-maker]:not([data-maker=""]) {
   background: rgb(var(--accent) / .16);
   border-color: rgb(var(--accent) / .55);
