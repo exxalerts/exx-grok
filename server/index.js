@@ -184,13 +184,12 @@ const readJson = async req => JSON.parse((await readBody(req, 2e6)).toString('ut
 
 function setupNotices() {
   const n = [];
-  if (!envFileFound && !has.ai && !has.bearer) n.push({ level: 'warn', text: 'No .env file found. Copy .env.example to .env and add your keys, then restart (npm start). News still works without keys.' });
-  if (!cfg.allowPublish) { n.push({ level: 'info', text: 'Shared version: posting to X is turned off here. Generate drafts, edit them and use Copy to post from your own account.' }); }
-  if (!has.ai) n.push({ level: 'warn', key: 'ai', text: 'AI key missing (AI_API_KEY): Generate short/long posts, Facebook write-ups, the smart Local picks and video footage ideas are off. Get a key at console.x.ai.' });
-  if (!cfg.allowPublish) { if (!has.bearer) n.push({ level: 'warn', key: 'x', text: 'X_BEARER_TOKEN missing: X trends are off. X 4 Hours and X 36 Hours still load from the story sheet.' }); }
-  else if (!has.bearer && !has.oauth1) n.push({ level: 'warn', key: 'x', text: 'X keys missing: X trends are off and Publish is disabled. X 4 Hours and X 36 Hours still load from the story sheet. Add X_BEARER_TOKEN and the four OAuth 1.0a keys from developer.x.com.' });
-  else if (!has.oauth1) n.push({ level: 'warn', key: 'x', text: 'X OAuth 1.0a keys missing (X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET): Publish and media upload are disabled.' });
-  if (cfg.dryRun && cfg.allowPublish) n.push({ level: 'info', text: 'DRY_RUN is on: Publish shows what would be posted but sends nothing to X.' });
+  if (!envFileFound && !has.ai && !has.bearer) n.push({ level: 'warn', text: 'No .env file found.' });
+  if (!has.ai) n.push({ level: 'warn', key: 'ai', text: 'AI key missing (AI_API_KEY).' });
+  if (!cfg.allowPublish) { if (!has.bearer) n.push({ level: 'warn', key: 'x', text: 'X_BEARER_TOKEN missing.' }); }
+  else if (!has.bearer && !has.oauth1) n.push({ level: 'warn', key: 'x', text: 'X keys missing.' });
+  else if (!has.oauth1) n.push({ level: 'warn', key: 'x', text: 'X OAuth 1.0a keys missing (X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET).' });
+  if (cfg.dryRun && cfg.allowPublish) n.push({ level: 'info', text: 'DRY_RUN is on.' });
   return n;
 }
 const hasFfmpeg = () => new Promise(r => execFile('ffmpeg', ['-version'], e => r(!e)));
@@ -322,7 +321,7 @@ async function route(req, res) {
     }
 
     if (p === '/api/generate' && req.method === 'POST') {
-      if (!has.ai) return json(res, 400, { error: 'AI key missing. Add AI_API_KEY to .env and restart the app.', code: 'NO_AI' });
+      if (!has.ai) return json(res, 400, { error: 'AI key missing.', code: 'NO_AI' });
       const { item, mode, instructions } = await readJson(req);
       if (!item?.title || !['short', 'long'].includes(mode)) return json(res, 400, { error: 'bad request' });
       // Read the whole article on demand before writing (short and long). If the page is blocked or thin,
@@ -351,7 +350,7 @@ async function route(req, res) {
     }
 
     if (p === '/api/footage' && req.method === 'POST') {
-      if (!has.ai) return json(res, 400, { error: 'AI key missing. Add AI_API_KEY to .env for footage ideas.', code: 'NO_AI' });
+      if (!has.ai) return json(res, 400, { error: 'AI key missing.', code: 'NO_AI' });
       const { item, instructions, draft } = await readJson(req);
       try { return json(res, 200, await AI.footagePlan(item, String(instructions || '').slice(0, 2000), String(draft || '').slice(0, 4000))); }
       catch (e) { return json(res, 502, { error: e.message }); }

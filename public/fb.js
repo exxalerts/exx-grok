@@ -30,7 +30,11 @@ const wordsOf = (headline, body) => [headline, body].filter(Boolean).join('\n').
 const rangeOf = n => !n ? '' : n < 150 ? 'Under target' : n > 300 ? 'Over target' : 'In range';
 const rangeCls = n => !n ? '' : n < 150 ? 'under' : n > 300 ? 'over' : 'in';
 const imgSrc = u => u?.startsWith('data:') ? u : '/api/img?u=' + encodeURIComponent(u || '');
-const matchQ = text => { const q = (window.__exx?.q || S.q || '').trim().toLowerCase(); return !q || String(text || '').toLowerCase().includes(q); };
+const matchQ = text => {
+  const raw = qs('#q') ? qs('#q').value : (S.q || '');
+  const q = String(raw || '').trim().toLowerCase();
+  return !q || String(text || '').toLowerCase().includes(q);
+};
 
 function normUrl(u) {
   const raw = String(u || '').trim();
@@ -121,7 +125,7 @@ function mergeDrafts(list) {
     const old = prev.get(n.id);
     const card = document.querySelector(`[data-draft="${CSS.escape(n.id)}"]`);
     if (old && card?.dataset.dirty === '1') {
-      n.headline = old.headline; n.body = old.body; n.scheduleAt = old.scheduleAt; n.scheduleNote = old.scheduleNote;
+      n.headline = old.headline; n.body = old.body;
     }
     return n;
   });
@@ -238,7 +242,7 @@ function renderStories() {
   qs('#n-fb').textContent = String(S.stories.length);
   const msg = qs('#m-fb');
   if (msg) msg.textContent = S.fb?.error ? S.fb.error : (S.fb?.status || '');
-  body.replaceChildren(...(items.length ? items.map(storyCard) : [h('div', { class: 'empty' }, 'No Facebook stories yet. Refresh, or add one with Link.')]));
+  body.replaceChildren(...(items.length ? items.map(storyCard) : [h('div', { class: 'empty' }, 'No Facebook stories yet.')]));
   for (const img of body.querySelectorAll('.pic img')) img.addEventListener('error', () => img.parentElement.remove());
   paintAllPosted();
 }
@@ -269,13 +273,10 @@ function draftCard(d) {
       : h('textarea', { class: 'draft-body', 'data-field': 'body', placeholder: 'Write-up' }, d.body || ''),
     d.error ? h('div', { class: 'note err' }, d.error) : null,
     h('div', { class: 'src-row' },
-      h('textarea', { class: 'src-box', rows: '2', 'data-field': 'source', placeholder: 'Paste a link to another article about this story, or paste the article text' })),
+      h('textarea', { class: 'src-box', rows: '2', 'data-field': 'source', placeholder: 'Link or article text' })),
     h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'addsrc', 'data-id': d.id }, 'Add'),
     photoRow(d),
-    d.graphic?.thumb ? h('button', { type: 'button', class: 'g-thumb', 'data-fb-act': 'graphic', 'data-id': d.id, title: 'Open graphic' }, h('img', { src: d.graphic.thumb, alt: 'Graphic' })) : null,
-    h('div', { class: 'sched-row' },
-      h('input', { class: 'draft-note', type: 'datetime-local', 'data-field': 'scheduleAt', value: d.scheduleAt || '' }),
-      h('input', { class: 'draft-note', type: 'text', 'data-field': 'scheduleNote', value: d.scheduleNote || '', placeholder: 'Schedule note' })),
+    d.graphic?.thumb ? h('button', { type: 'button', class: 'g-thumb', 'data-fb-act': 'graphic', 'data-id': d.id }, h('img', { src: d.graphic.thumb, alt: 'Graphic' })) : null,
     h('div', { class: 'draft-actions' },
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-fb-act': 'save', 'data-id': d.id }, 'Save edits'),
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-fb-act': 'regen', 'data-id': d.id, disabled: gen }, 'Regenerate'),
@@ -292,7 +293,7 @@ function photoRow(d) {
   const row = h('div', { class: 'thumb-row' });
   for (const im of d.images || []) {
     const on = (d.picked || []).includes(im.id);
-    const b = h('button', { type: 'button', class: on ? 'on' : '', 'data-fb-act': 'pick', 'data-id': d.id, 'data-img': im.id, title: 'Use in the graphic' }, h('img', { src: imgSrc(im.url), alt: '' }));
+    const b = h('button', { type: 'button', class: on ? 'on' : '', 'data-fb-act': 'pick', 'data-id': d.id, 'data-img': im.id }, h('img', { src: imgSrc(im.url), alt: '' }));
     b.querySelector('img').addEventListener('error', () => b.remove());
     row.append(b);
   }
@@ -319,8 +320,6 @@ function renderDrafts() {
   if (!grid) return;
   const active = S.drafts.filter(d => !d.posted).sort((a, b) => (b.created || 0) - (a.created || 0));
   qs('#n-drafts').textContent = String(active.length);
-  const note = qs('#draftNote');
-  if (note) note.textContent = active.some(d => d.status === 'generating') ? 'Writing…' : (active.length ? '' : 'Generate a post from Facebook Posts, an X card, or Link.');
   if (!active.length) { grid.replaceChildren(h('div', { class: 'empty' }, 'No drafts yet.')); return; }
   grid.querySelector('.empty')?.remove();
   for (const d of active) {
@@ -353,15 +352,13 @@ function fields(card, d) {
   return {
     headline: g('headline')?.value ?? d.headline,
     body: g('body')?.value ?? d.body,
-    scheduleAt: g('scheduleAt')?.value ?? d.scheduleAt,
-    scheduleNote: g('scheduleNote')?.value ?? d.scheduleNote,
   };
 }
 
 async function saveDraft(id) {
   const d = draftById(id); if (!d) return;
   const card = document.querySelector(`[data-draft="${CSS.escape(id)}"]`);
-  const patch = card ? fields(card, d) : { headline: d.headline, body: d.body, scheduleAt: d.scheduleAt, scheduleNote: d.scheduleNote };
+  const patch = card ? fields(card, d) : { headline: d.headline, body: d.body };
   Object.assign(d, patch);
   const r = await api('/api/fb/drafts/save', { method: 'POST', body: { id, ...patch, picked: d.picked, graphic: d.graphic ? { ...d.graphic, thumb: d.graphic.thumb || '' } : null } });
   Object.assign(d, r.draft);
@@ -583,11 +580,10 @@ function ensureLink() {
   const dlg = h('dialog', { id: 'linkDlg', class: 'dlg' },
     h('form', { class: 'dlg-inner', id: 'linkForm' },
       h('h3', {}, 'Post from a link'),
-      h('p', { class: 'muted small' }, 'Paste an article or post URL. It is added to Facebook Posts and a write-up starts in Post Drafts.'),
       h('label', { class: 'small', for: 'linkUrl' }, 'Link'),
       h('input', { id: 'linkUrl', class: 'link-field', type: 'url', placeholder: 'https://', required: true }),
-      h('label', { class: 'small', for: 'linkNotes' }, 'Optional notes or pasted text'),
-      h('textarea', { id: 'linkNotes', class: 'link-field', rows: '5', placeholder: 'Paste the article if you have it' }),
+      h('label', { class: 'small', for: 'linkNotes' }, 'Notes'),
+      h('textarea', { id: 'linkNotes', class: 'link-field', rows: '5', placeholder: 'Notes' }),
       h('div', { class: 'dlg-actions' },
         h('button', { type: 'button', class: 'btn btn-ghost', id: 'linkCancel' }, 'Cancel'),
         h('button', { type: 'submit', class: 'btn btn-strong', id: 'linkGo' }, 'Add and write post'))));
@@ -627,9 +623,9 @@ async function fileToDataUrl(file) {
 
 // ---------- graphic makers: pick CollinHQ / ClaytonHQ / TreyHQ ----------
 const HQ_MAKERS = [
-  { id: 'collinhq', label: 'CollinHQ', src: '/makers/collinhq.html', hint: 'Collin Rugg style' },
-  { id: 'claytonhq', label: 'ClaytonHQ', src: '/makers/claytonhq.html', hint: 'ClaytonHQ and Trending Politics styles' },
-  { id: 'treyhq', label: 'TreyHQ', src: '/makers/treyhq.html', hint: 'American Patriot News style' },
+  { id: 'collinhq', label: 'CollinHQ', src: '/makers/collinhq.html' },
+  { id: 'claytonhq', label: 'ClaytonHQ', src: '/makers/claytonhq.html' },
+  { id: 'treyhq', label: 'TreyHQ', src: '/makers/treyhq.html' },
 ];
 const gm = { draftId: null, makerId: '', headline: '', photos: [], ready: false, sourceId: 'exx-parent' };
 
@@ -679,11 +675,9 @@ function ensureGraphicUi() {
         h('div', { class: 'dlg-title' },
           h('h3', {}, 'Choose a graphic maker'),
           h('button', { type: 'button', class: 'btn btn-ghost', id: 'gpClose' }, 'Close')),
-        h('p', { class: 'muted small hq-pick-lead' }, 'Pulled photos and the headline from this post load into the maker you pick.'),
         h('div', { class: 'hq-pick-grid', id: 'hqPickGrid' },
           ...HQ_MAKERS.map(m => h('button', { type: 'button', class: 'hq-pick', 'data-hq': m.id },
-            h('span', { class: 'hq-pick-name' }, m.label),
-            h('span', { class: 'hq-pick-hint' }, m.hint))))));
+            h('span', { class: 'hq-pick-name' }, m.label))))));
     document.body.append(pick);
     pick.querySelector('#gpClose').onclick = () => pick.close();
     pick.querySelector('#hqPickGrid').addEventListener('click', e => {
@@ -841,8 +835,6 @@ document.addEventListener('input', e => {
   if (!d) return;
   if (e.target.dataset.field === 'headline') d.headline = e.target.value;
   if (e.target.dataset.field === 'body') d.body = e.target.value;
-  if (e.target.dataset.field === 'scheduleAt') d.scheduleAt = e.target.value;
-  if (e.target.dataset.field === 'scheduleNote') d.scheduleNote = e.target.value;
   if (e.target.classList.contains('draft-headline') || e.target.classList.contains('draft-body')) paintCount(card);
 });
 document.addEventListener('change', async e => {
