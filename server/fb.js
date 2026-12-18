@@ -453,6 +453,32 @@ export function createFromStory(id) {
   return publicDraft(draft);
 }
 
+export function createFromNews(item = {}) {
+  const url = String(item.pubUrl || item.url || '').trim().slice(0, 800);
+  const title = String(item.title || '').trim().slice(0, 400);
+  if (!title && !url) throw bad('That story is missing a title.');
+  const storyId = String(item.id || sid(url || title)).slice(0, 40);
+  const existing = state.drafts.find(d => !d.posted && (d.storyId === storyId || (url && (d.source?.url === url || d.source?.pubUrl === url))));
+  if (existing) return publicDraft(existing);
+  const story = {
+    id: storyId,
+    title: title || url,
+    url: url || String(item.url || '').slice(0, 800),
+    pubUrl: String(item.pubUrl || url).slice(0, 800),
+    src: String(item.src || '').slice(0, 80),
+    summary: String(item.summary || item.title || '').slice(0, 800),
+    image: String(item.image || '').slice(0, 800),
+    images: Array.isArray(item.images) ? item.images.filter(u => typeof u === 'string').slice(0, 8) : [],
+    ts: Number(item.ts) || Date.now(),
+    kind: item.kind === 'x' || String(item.src || '').startsWith('@') ? 'x' : (item.kind === 'trend' ? 'trend' : 'news'),
+  };
+  const draft = newDraft(story, story.kind === 'x' ? 'x' : 'news');
+  state.drafts.unshift(draft);
+  save();
+  kick(draft);
+  return publicDraft(draft);
+}
+
 export async function createFromX({ url }) {
   let item = XSheet.find(url);
   if (!item) { await XSheet.ensure(); item = XSheet.find(url); }

@@ -111,8 +111,8 @@ function buildTrendRow(it) {
       postedMarksEl(),
       h('span', { class: 'meta muted small', title: meta }, meta),
       h('a', { class: 'trend-view', href: it.url, target: '_blank', rel: 'noreferrer' }, 'View'),
-      h('button', { class: 'btn btn-tone gen-short', onclick: () => generate(it.id, 'short') }, 'Short'),
-      h('button', { class: 'btn btn-tone gen-long', onclick: () => generate(it.id, 'long') }, 'Long'),
+      h('button', { class: 'btn btn-tone gen-fb', onclick: () => generateFb(it.id) }, 'FB'),
+      h('button', { class: 'btn btn-tone gen-x', onclick: () => generate(it.id) }, 'X'),
       postedBtn(it)),
     h('div', { class: 'editor', hidden: true }));
   return el;
@@ -232,8 +232,8 @@ function buildCard(it, col) {
     isX && it.metrics ? h('div', { class: 'stats', style: { marginTop: '6px' } }, ...[['likes', it.metrics.like_count], ['reposts', it.metrics.retweet_count], ['views', it.metrics.impression_count]].filter(([, v]) => v != null).map(([l, v]) => h('span', { class: 'stat' }, h('b', {}, fmtNum(v)), ' ' + l))) : null,
     h('div', { class: 'links' }, h('a', { href: it.url, target: '_blank', rel: 'noreferrer' }, isX ? 'Open on X ↗' : 'Open source ↗')),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn btn-tone gen-short', onclick: () => generate(it.id, 'short') }, 'Generate short post'),
-      h('button', { class: 'btn btn-tone gen-long', onclick: () => generate(it.id, 'long') }, 'Generate long post'),
+      h('button', { class: 'btn btn-tone gen-fb', onclick: () => generateFb(it.id) }, 'FB'),
+      h('button', { class: 'btn btn-tone gen-x', onclick: () => generate(it.id) }, 'X'),
       postedBtn(it)),
     h('div', { class: 'editor', hidden: true }));
   if (!isX) io.observe(el);
@@ -404,24 +404,39 @@ async function togglePostedAccount(it, account) {
 // ---------- drafts ----------
 function draftOf(id) { if (!S.drafts.has(id)) S.drafts.set(id, { mode: '', text: '', orig: '', media: null }); return S.drafts.get(id); }
 
-async function generate(id, mode) {
+async function generateFb(id) {
+  const c = S.cards.get(id); if (!c) return;
+  const btn = c.el.querySelector('.gen-fb');
+  btn?.classList.add('busy');
+  try {
+    if (typeof window.__exxStartNews !== 'function') throw new Error('Post Drafts are not ready yet.');
+    await window.__exxStartNews(c.item, btn);
+  } catch (e) {
+    toast(e.message || 'Could not start draft');
+  } finally {
+    btn?.classList.remove('busy');
+  }
+}
+
+async function generate(id) {
   const c = S.cards.get(id); if (!c) return;
   const d = draftOf(id);
-  const btn = c.el.querySelector(mode === 'short' ? '.gen-short' : '.gen-long');
-  c.el.querySelectorAll('.gen-short,.gen-long').forEach(b => b.classList.toggle('active', b === btn));
+  const mode = 'long';
+  const btn = c.el.querySelector('.gen-x');
+  c.el.querySelectorAll('.gen-x').forEach(b => b.classList.toggle('active', b === btn));
   if (!S.status.keys.ai) {
     d.mode = mode; if (!d.text) d.text = d.orig = '';
     renderEditor(id, 'AI key missing.');
     return;
   }
-  btn.classList.add('busy');
+  btn?.classList.add('busy');
   try {
     const r = await api('/api/generate', { method: 'POST', body: { item: c.item, mode } });
     Object.assign(d, { mode, text: r.text, orig: r.text });
     renderEditor(id, r.thin ? 'The article was blocked or thin, so this was written from the headline only. Double-check the facts.' : r.overlap >= 5 ? 'Heads up: this still shares some wording with the headline.' : '');
     c.el.querySelector('textarea')?.focus();
   } catch (e) { d.mode = d.mode || mode; renderEditor(id, 'Could not generate: ' + e.message, true); }
-  finally { btn.classList.remove('busy'); }
+  finally { btn?.classList.remove('busy'); }
 }
 
 function renderEditor(id, note = '', isErr = false) {
@@ -456,7 +471,7 @@ function renderEditor(id, note = '', isErr = false) {
       h('button', { class: 'btn btn-tone', onclick: async () => { try { await navigator.clipboard.writeText(ta.value); toast('Copied'); } catch { toast('Copy blocked, select the text instead'); } } }, 'Copy'),
       h('button', { class: 'btn btn-tone', onclick: () => { d.text = d.orig; renderEditor(id); }, disabled: !d.orig }, 'Reset draft'),
       h('button', { class: 'btn btn-tone', onclick: () => openVideo(S.cards.get(id).item, d, { api, toast, imgUrl, setMedia: f => setMedia(id, f), status: S.status }) }, 'Generate Video'),
-      h('button', { class: 'btn btn-ghost', onclick: () => generate(id, d.mode || 'short'), disabled: !S.status.keys.ai }, 'Regenerate')),
+      h('button', { class: 'btn btn-ghost', onclick: () => generate(id), disabled: !S.status.keys.ai }, 'Regenerate')),
     note ? h('div', { class: 'note' + (isErr ? ' err' : '') }, note) : null);
   upd();
 }
@@ -637,7 +652,8 @@ document.addEventListener('keydown', e => {
   if (k === 'r') refreshFocused();
   else if (['1', '2', '3', '4', '5'].includes(k)) { const col = ['nat', 'loc', 'pol', 'int', 'x36'][+k - 1]; const first = $('#b-' + col + ' .card'); $('#col-' + col)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (first && S.cards.get(first.dataset.id)) select(first.dataset.id); }
   else if (k === 'j') move(1); else if (k === 'k') move(-1);
-  else if ((k === 's' || k === 'l') && S.sel) generate(S.sel, k === 's' ? 'short' : 'long');
+  else if (k === 'f' && S.sel) generateFb(S.sel);
+  else if ((k === 'x' || k === 'l') && S.sel) generate(S.sel);
   else if (k === 'v' && S.sel) { const d = draftOf(S.sel); openVideo(S.cards.get(S.sel).item, d, { api, toast, imgUrl, setMedia: f => setMedia(S.sel, f), status: S.status }); }
 });
 let qT; $('#q').addEventListener('input', e => {

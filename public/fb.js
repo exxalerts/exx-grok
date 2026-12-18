@@ -144,7 +144,7 @@ function storyCard(s) {
     h('div', { class: 'actions' },
       open
         ? h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'open', 'data-id': open.id }, 'Open draft')
-        : h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'story', 'data-id': s.id }, 'Generate FB Post'),
+        : h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'story', 'data-id': s.id }, 'FB'),
       postedBtn(s)));
 }
 
@@ -302,6 +302,22 @@ async function startStory(id, btn) {
     scrollDraft(r.draft.id);
   } catch (e) { toast(e.message); }
   finally { btn.disabled = false; }
+}
+async function startNews(item, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('/api/fb/from-news', { method: 'POST', body: { item } });
+    if (!r?.draft?.id) throw new Error('Could not start a draft for that story.');
+    upsert(r.draft);
+    toast('Moved to Post Drafts');
+    scrollDraft(r.draft.id);
+    return r.draft;
+  } catch (e) {
+    toast(e.message);
+    return null;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 function upsert(d) {
   const i = S.drafts.findIndex(x => x.id === d.id);
@@ -703,6 +719,7 @@ document.addEventListener('click', e => { if (!e.target.closest('.posted-wrap'))
 qs('#linkBtn')?.addEventListener('click', () => { ensureLink(); qs('#linkDlg').showModal(); });
 qs('#q')?.addEventListener('input', () => { S.q = qs('#q').value; renderSheet(); renderStories(); });
 window.__exxRefresh = refreshCol;
+window.__exxStartNews = startNews;
 
 async function boot() {
   for (const id of ['b-x4', 'b-x36', 'b-fb']) qs('#' + id)?.replaceChildren(h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));
