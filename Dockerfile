@@ -14,8 +14,8 @@ COPY public ./public
 
 # The three graphic makers ship inside the image and are served from /makers/*.html.
 RUN test -s public/makers/collinhq.html \
- && test -s public/makers/apn.html \
- && test -s public/makers/trending-politics.html
+ && test -s public/makers/treyhq.html \
+ && test -s public/makers/claytonhq.html
 
 RUN mkdir -p /app/data && chown -R node:node /app
 
