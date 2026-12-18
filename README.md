@@ -3,6 +3,7 @@
 **exx.grok** is a live version of the EXXAlerts dashboard. It runs on your own computer or on a hosted link you can share with coworkers, and it opens in Chrome like an app.
 
 - **Graphic makers** in the top bar: CollinHQ, TreyHQ and ClaytonHQ. ClaytonHQ includes both the ClaytonHQ and Trending Politics styles. Each one opens inside the site, full height, with its own copy, download, photo and video tools.
+- On a post draft, **Graphic** opens a picker for CollinHQ, ClaytonHQ, or TreyHQ and loads that post's pulled photos and headline into the chosen maker.
 - **Trending now** at the bottom: the current top 10 topics each on X, Facebook and Instagram, shown as compact two-column lists in source order (not filtered to the account). Each row has a View link plus Short / Long generate buttons and Publish.
 - **Top 5 posts this week** from @EXXAlerts, as square cards
 - **National news** (blue): latest from Fox News, CNN, ABC, NBC, The Independent, Axios, The Hill and AP, newest first, with photos

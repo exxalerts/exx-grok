@@ -317,7 +317,7 @@ async function route(req, res) {
           hit = { type: r.type, data: r.data };
           imgCache.set(u, hit); if (imgCache.size > 300) imgCache.delete(imgCache.keys().next().value);
         }
-        return send(res, 200, hit.data, hit.type, { 'Cache-Control': 'public, max-age=86400' });
+        return send(res, 200, hit.data, hit.type, { 'Cache-Control': 'public, max-age=86400', 'Access-Control-Allow-Origin': '*' });
       } catch { return send(res, 502, 'image fetch failed', 'text/plain'); }
     }
 

@@ -454,276 +454,169 @@ async function fileToDataUrl(file) {
   return c.toDataURL('image/jpeg', 0.82);
 }
 
-// ---------- graphic maker (1080×1350) ----------
-const gm = { draftId: null, headline: '', layout: 'auto', autoFit: true, headlineSize: 105, watermark: true, photos: [], active: 0, custom: false, rects: [], drag: null, cache: new Map() };
+// ---------- graphic makers: pick CollinHQ / ClaytonHQ / TreyHQ ----------
+const HQ_MAKERS = [
+  { id: 'collinhq', label: 'CollinHQ', src: '/makers/collinhq.html', hint: 'Collin Rugg style' },
+  { id: 'claytonhq', label: 'ClaytonHQ', src: '/makers/claytonhq.html', hint: 'ClaytonHQ and Trending Politics styles' },
+  { id: 'treyhq', label: 'TreyHQ', src: '/makers/treyhq.html', hint: 'American Patriot News style' },
+];
+const gm = { draftId: null, makerId: '', headline: '', photos: [], ready: false, sourceId: 'exx-parent' };
 
-function pickedPhotos(d) {
+function makerPhotoSrc(url) {
+  const u = String(url || '');
+  if (!u) return '';
+  if (u.startsWith('data:') || u.startsWith('/') || u.startsWith('blob:')) return u;
+  if (/^https?:\/\//i.test(u)) return '/api/img?u=' + encodeURIComponent(u);
+  return u;
+}
+function pickedPhotoUrls(d) {
   const picked = new Set(d.picked || []);
   const list = (d.images || []).filter(i => !picked.size || picked.has(i.id));
-  const urls = (list.length ? list : (d.images || [])).map(i => i.url).filter(Boolean).slice(0, 4);
-  return urls.map(url => ({ url, zoom: 100, panX: 0, panY: 0 }));
+  return (list.length ? list : (d.images || [])).map(i => i.url).filter(Boolean).slice(0, 4);
+}
+function graphicPayload() {
+  return {
+    type: 'exx-maker-sync:v1',
+    sourceId: gm.sourceId,
+    ts: Date.now(),
+    text: gm.headline || '',
+    aspect: '4:5',
+    photos: gm.photos.map(src => ({ kind: 'image', src: makerPhotoSrc(src) })),
+    inset: { enabled: false, items: [] },
+  };
+}
+function makerFrame() { return qs('#hqMakerFrame'); }
+function postToMaker() {
+  const win = makerFrame()?.contentWindow;
+  if (!win) return;
+  try { win.postMessage(graphicPayload(), location.origin); } catch { /* frame still loading */ }
+}
+function onMakerMessage(e) {
+  const frame = makerFrame();
+  if (!frame || e.source !== frame.contentWindow) return;
+  const data = e.data;
+  if (!data || typeof data !== 'object') return;
+  if (data.type === 'exx-maker-ready') {
+    gm.ready = true;
+    postToMaker();
+  }
+}
+function ensureGraphicUi() {
+  if (!qs('#graphicPickDlg')) {
+    const pick = h('dialog', { id: 'graphicPickDlg', class: 'dlg graphic-pick-dlg' },
+      h('div', { class: 'dlg-inner' },
+        h('div', { class: 'dlg-title' },
+          h('h3', {}, 'Choose a graphic maker'),
+          h('button', { type: 'button', class: 'btn btn-ghost', id: 'gpClose' }, 'Close')),
+        h('p', { class: 'muted small hq-pick-lead' }, 'Pulled photos and the headline from this post load into the maker you pick.'),
+        h('div', { class: 'hq-pick-grid', id: 'hqPickGrid' },
+          ...HQ_MAKERS.map(m => h('button', { type: 'button', class: 'hq-pick', 'data-hq': m.id },
+            h('span', { class: 'hq-pick-name' }, m.label),
+            h('span', { class: 'hq-pick-hint' }, m.hint))))));
+    document.body.append(pick);
+    pick.querySelector('#gpClose').onclick = () => pick.close();
+    pick.querySelector('#hqPickGrid').addEventListener('click', e => {
+      const b = e.target.closest('[data-hq]');
+      if (!b) return;
+      pick.close();
+      launchHqMaker(b.dataset.hq);
+    });
+  }
+  if (!qs('#hqMakerDlg')) {
+    const dlg = h('dialog', { id: 'hqMakerDlg', class: 'dlg hq-maker-dlg' },
+      h('div', { class: 'hq-maker-shell' },
+        h('div', { class: 'hq-maker-bar' },
+          h('h3', { id: 'hqMakerTitle' }, 'Graphic'),
+          h('div', { class: 'hq-maker-actions' },
+            h('button', { type: 'button', class: 'btn btn-ghost', id: 'hqMakerDl' }, 'Download PNG'),
+            h('button', { type: 'button', class: 'btn btn-strong', id: 'hqMakerAttach' }, 'Attach'),
+            h('button', { type: 'button', class: 'btn btn-ghost', id: 'hqMakerClose' }, 'Close'))),
+        h('iframe', { id: 'hqMakerFrame', class: 'hq-maker-frame', title: 'Graphic maker', allow: 'clipboard-write; clipboard-read' })));
+    document.body.append(dlg);
+    dlg.querySelector('#hqMakerClose').onclick = () => closeHqMaker();
+    dlg.querySelector('#hqMakerDl').onclick = () => downloadHqGraphic();
+    dlg.querySelector('#hqMakerAttach').onclick = () => attachHqGraphic();
+    dlg.addEventListener('close', () => {
+      const frame = makerFrame();
+      if (frame) frame.removeAttribute('src');
+      gm.ready = false;
+    });
+    window.addEventListener('message', onMakerMessage);
+  }
 }
 function openMaker(d) {
-  ensureMaker();
-  const g = d.graphic;
+  if (!d) return;
+  ensureGraphicUi();
   gm.draftId = d.id;
   gm.headline = d.headline || d.source?.title || '';
-  gm.layout = g?.layout || 'auto';
-  gm.autoFit = g?.autoFit !== false;
-  gm.headlineSize = g?.headlineSize || 105;
-  gm.watermark = g?.watermark !== false;
-  gm.custom = !!g?.custom;
-  gm.active = g?.active || 0;
-  const base = g?.photos?.length ? g.photos.map(p => ({ ...p })) : pickedPhotos(d);
-  gm.photos = base.slice(0, 4);
-  const dlg = qs('#graphicDlg');
-  dlg.querySelector('#gmHeadline').value = gm.headline;
-  dlg.querySelector('#gmFit').checked = gm.autoFit;
-  dlg.querySelector('#gmSize').value = gm.headlineSize;
-  dlg.querySelector('#gmMark').checked = gm.watermark;
-  dlg.querySelector('#gmZoom').value = (gm.photos[gm.active] || gm.photos[0] || { zoom: 100 }).zoom;
-  paintLayoutButtons();
+  gm.photos = pickedPhotoUrls(d);
+  qs('#graphicPickDlg').showModal();
+}
+function launchHqMaker(id) {
+  const maker = HQ_MAKERS.find(m => m.id === id);
+  if (!maker) return;
+  ensureGraphicUi();
+  gm.makerId = maker.id;
+  gm.ready = false;
+  const dlg = qs('#hqMakerDlg');
+  dlg.querySelector('#hqMakerTitle').textContent = maker.label;
+  const frame = makerFrame();
+  frame.title = maker.label + ' Graphic Maker';
+  frame.onload = () => { setTimeout(() => { if (!gm.ready) postToMaker(); }, 500); };
+  frame.src = maker.src;
   dlg.showModal();
-  drawMaker();
 }
-function ensureMaker() {
-  if (qs('#graphicDlg')) return;
-  const dlg = h('dialog', { id: 'graphicDlg', class: 'dlg graphic-dlg' },
-    h('div', { class: 'dlg-inner' },
-      h('div', { class: 'dlg-title' }, h('h3', {}, 'Graphic'), h('button', { type: 'button', class: 'btn btn-ghost', id: 'gmClose' }, 'Close')),
-      h('div', { class: 'graphic-wrap' },
-        h('div', { class: 'graphic-controls' },
-          h('label', { class: 'small' }, 'Headline'),
-          h('textarea', { id: 'gmHeadline', rows: '4' }),
-          h('div', { class: 'layout-row', id: 'gmLayouts' },
-            ...['single', 'split', 'triple', 'quad', 'breaking'].map(k => h('button', { type: 'button', class: 'btn btn-ghost', 'data-layout': k }, k === 'quad' ? '2×2' : k[0].toUpperCase() + k.slice(1)))),
-          h('div', { class: 'gm-row' }, h('span', { class: 'small' }, 'Watermark'), h('input', { id: 'gmMark', type: 'checkbox' })),
-          h('label', { class: 'small' }, 'Headline size ', h('span', { id: 'gmSizeLabel' }, '105px')),
-          h('input', { id: 'gmSize', class: 'gm-slider', type: 'range', min: '40', max: '130', value: '105' }),
-          h('label', { class: 'small gm-row' }, h('input', { id: 'gmFit', type: 'checkbox', checked: true }), ' Auto-fit'),
-          h('label', { class: 'small' }, 'Zoom ', h('span', { id: 'gmZoomLabel' }, '100%')),
-          h('input', { id: 'gmZoom', class: 'gm-slider', type: 'range', min: '50', max: '400', value: '100' }),
-          h('div', { class: 'gm-row' },
-            h('button', { type: 'button', class: 'btn btn-ghost', id: 'gmFitBtn' }, 'Fit'),
-            h('button', { type: 'button', class: 'btn btn-ghost', id: 'gmCenter' }, 'Re-center')),
-          h('div', { class: 'gm-row' },
-            h('button', { type: 'button', class: 'btn btn-strong', id: 'gmAttach' }, 'Attach'),
-            h('button', { type: 'button', class: 'btn btn-ghost', id: 'gmDl' }, 'Download PNG'))),
-        h('div', { class: 'graphic-stage' }, h('canvas', { id: 'gmCanvas', width: '1080', height: '1350' })))));
-  document.body.append(dlg);
-  dlg.querySelector('#gmClose').onclick = () => dlg.close();
-  dlg.querySelector('#gmHeadline').addEventListener('input', e => { gm.headline = e.target.value; gm.custom = true; drawMaker(); });
-  dlg.querySelector('#gmLayouts').addEventListener('click', e => {
-    const b = e.target.closest('[data-layout]'); if (!b) return;
-    const need = { single: 1, split: 2, triple: 3, quad: 4, breaking: 1 }[b.dataset.layout];
-    if ((gm.photos.length || 0) < need && b.dataset.layout !== 'breaking') { toast('Add ' + need + ' photos first'); return; }
-    gm.layout = b.dataset.layout; gm.custom = true; paintLayoutButtons(); drawMaker();
-  });
-  dlg.querySelector('#gmMark').addEventListener('change', e => { gm.watermark = e.target.checked; gm.custom = true; drawMaker(); });
-  dlg.querySelector('#gmFit').addEventListener('change', e => { gm.autoFit = e.target.checked; drawMaker(); });
-  dlg.querySelector('#gmSize').addEventListener('input', e => { gm.headlineSize = Number(e.target.value); gm.autoFit = false; dlg.querySelector('#gmFit').checked = false; drawMaker(); });
-  dlg.querySelector('#gmZoom').addEventListener('input', e => { const p = gm.photos[gm.active]; if (p) { p.zoom = Number(e.target.value); gm.custom = true; drawMaker(); } });
-  const reset = (zoom) => { const p = gm.photos[gm.active]; if (!p) return; p.zoom = zoom ? 100 : p.zoom; p.panX = 0; p.panY = 0; dlg.querySelector('#gmZoom').value = p.zoom; gm.custom = true; drawMaker(); };
-  dlg.querySelector('#gmFitBtn').onclick = () => reset(true);
-  dlg.querySelector('#gmCenter').onclick = () => reset(false);
-  dlg.querySelector('#gmAttach').onclick = () => attachGraphic();
-  dlg.querySelector('#gmDl').onclick = () => downloadGraphic();
-  const canvas = dlg.querySelector('#gmCanvas');
-  canvas.addEventListener('pointerdown', e => {
-    const hit = hitRect(e);
-    if (hit) gm.active = hit;
-    const p = gm.photos[gm.active]; if (!p) return;
-    gm.drag = { i: gm.active, x: e.clientX, y: e.clientY, panX: p.panX, panY: p.panY };
-    canvas.setPointerCapture(e.pointerId);
-  });
-  canvas.addEventListener('pointermove', e => {
-    if (!gm.drag) return;
-    const rect = canvas.getBoundingClientRect();
-    const scale = 1080 / rect.width;
-    const p = gm.photos[gm.drag.i]; if (!p) return;
-    p.panX = gm.drag.panX + (e.clientX - gm.drag.x) * scale;
-    p.panY = gm.drag.panY + (e.clientY - gm.drag.y) * scale;
-    gm.custom = true;
-    drawMaker();
-  });
-  canvas.addEventListener('pointerup', () => { gm.drag = null; });
-  canvas.addEventListener('dblclick', () => { const p = gm.photos[gm.active]; if (!p) return; p.zoom = 100; p.panX = 0; p.panY = 0; dlg.querySelector('#gmZoom').value = 100; drawMaker(); });
+function closeHqMaker() { qs('#hqMakerDlg')?.close(); }
+function makerCanvas() {
+  const doc = makerFrame()?.contentDocument;
+  if (!doc) return null;
+  const canvases = [...doc.querySelectorAll('canvas')].filter(c => c.width >= 200 && c.height >= 200);
+  canvases.sort((a, b) => (b.width * b.height) - (a.width * a.height));
+  return canvases[0] || null;
 }
-function paintLayoutButtons() {
-  const mode = resolvedLayout();
-  for (const b of qs('#gmLayouts').querySelectorAll('[data-layout]')) b.classList.toggle('on', b.dataset.layout === (gm.layout === 'auto' ? mode : gm.layout));
-}
-function resolvedLayout() {
-  if (gm.layout && gm.layout !== 'auto') return gm.layout;
-  const n = gm.photos.length;
-  return n >= 4 ? 'quad' : n === 3 ? 'triple' : n === 2 ? 'split' : 'single';
-}
-function hitRect(e) {
-  const canvas = qs('#gmCanvas');
-  const box = canvas.getBoundingClientRect();
-  const x = (e.clientX - box.left) * (1080 / box.width);
-  const y = (e.clientY - box.top) * (1350 / box.height);
-  for (let i = gm.rects.length - 1; i >= 0; i--) {
-    const r = gm.rects[i];
-    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.i;
+function downloadHqGraphic() {
+  try {
+    const canvas = makerCanvas();
+    if (!canvas) { toast('Graphic is still loading'); return; }
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = (gm.makerId || 'graphic') + '.png';
+    a.click();
+  } catch (err) {
+    toast(err.message || 'Could not download the graphic');
   }
-  return 0;
 }
-function loadImg(url) {
-  if (gm.cache.has(url)) return gm.cache.get(url);
-  const p = new Promise(resolve => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = imgSrc(url);
-  });
-  gm.cache.set(url, p);
-  return p;
-}
-function wrapText(ctx, text, max) {
-  const words = String(text || '').split(/\s+/).filter(Boolean);
-  const lines = [];
-  let line = '';
-  for (const w of words) {
-    const t = line ? line + ' ' + w : w;
-    if (ctx.measureText(t).width > max && line) { lines.push(line); line = w; }
-    else line = t;
-  }
-  if (line) lines.push(line);
-  return lines.length ? lines : [''];
-}
-function font(size) { return `700 ${size}px "League Spartan", "Arial Black", Impact, sans-serif`; }
-function measureHeadline(ctx, text, size) {
-  ctx.font = font(size);
-  const lines = wrapText(ctx, text, 1032);
-  const lh = Math.round(size * 1.05);
-  return { lines, lh, photoTop: Math.min(1350 - 420, 182 + lines.length * lh + 28) };
-}
-function fitHeadline(ctx, text) {
-  for (let size = 130; size >= 40; size -= 2) {
-    const m = measureHeadline(ctx, text, size);
-    if (1350 - m.photoTop >= 520 && m.lines.length <= 6) return { size, ...m };
-  }
-  const m = measureHeadline(ctx, text, 40);
-  return { size: 40, ...m };
-}
-function drawPhoto(ctx, img, rect, photo) {
-  const { x, y, w, h } = rect;
-  ctx.save();
-  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-  ctx.fillStyle = img ? '#111' : '#e5e7eb'; ctx.fillRect(x, y, w, h);
-  if (img) {
-    const zoom = Math.min(400, Math.max(50, photo.zoom || 100)) / 100;
-    const cover = Math.max(w / img.width, h / img.height);
-    const dw = img.width * cover * zoom, dh = img.height * cover * zoom;
-    let dx = x + (w - dw) / 2 + (photo.panX || 0);
-    let dy = y + (photo.panY || 0);
-    if (dh < h) dy = y + (h - dh) / 2 + (photo.panY || 0);
-    if (dw >= w) dx = Math.min(x, Math.max(x + w - dw, dx));
-    if (dh >= h) dy = Math.min(y, Math.max(y + h - dh, dy));
-    ctx.drawImage(img, dx, dy, dw, dh);
-  }
-  ctx.restore();
-}
-function drawStar(ctx, cx, cy, r) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + i * Math.PI / 5;
-    const rad = i % 2 ? r * 0.42 : r;
-    const x = cx + Math.cos(a) * rad, y = cy + Math.sin(a) * rad;
-    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-  }
-  ctx.closePath(); ctx.fill();
-}
-function drawAvatar(ctx) {
-  const x = 16, y = 14, s = 140;
-  ctx.save();
-  ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, s / 2, 0, Math.PI * 2); ctx.clip();
-  const stripes = ['#b91c1c', '#fff', '#b91c1c', '#fff', '#b91c1c', '#fff', '#b91c1c'];
-  stripes.forEach((c, i) => { ctx.fillStyle = c; ctx.fillRect(x, y + i * (s / 7), s, s / 7 + 1); });
-  ctx.fillStyle = '#1e3a5f'; ctx.fillRect(x, y, s * 0.44, s * 0.54);
-  ctx.fillStyle = '#fff'; drawStar(ctx, x + s * 0.22, y + s * 0.27, 16);
-  ctx.restore();
-}
-async function drawMaker() {
-  const canvas = qs('#gmCanvas'); if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  try { await document.fonts.load('700 80px "League Spartan"'); } catch { /* fallback font */ }
-  const imgs = await Promise.all(gm.photos.map(p => loadImg(p.url)));
-  const mode = resolvedLayout();
-  const breaking = mode === 'breaking';
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1080, 1350);
-  let photoTop = 0;
-  if (!breaking) {
-    drawAvatar(ctx);
-    ctx.fillStyle = '#111'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    ctx.font = font(40); ctx.fillText('American Patriot News', 176, 78);
-    ctx.fillStyle = '#6b7280'; ctx.font = '600 28px "League Spartan", Arial, sans-serif';
-    ctx.fillText('@AmericanPatriotNews', 176, 124);
-    const fitted = gm.autoFit ? fitHeadline(ctx, gm.headline) : { size: gm.headlineSize, ...measureHeadline(ctx, gm.headline, gm.headlineSize) };
-    ctx.fillStyle = '#111'; ctx.font = font(fitted.size); ctx.textBaseline = 'top';
-    fitted.lines.forEach((line, i) => ctx.fillText(line, 24, 182 + i * fitted.lh));
-    photoTop = fitted.photoTop;
-    ctx.fillStyle = RED; ctx.fillRect(0, photoTop - 8, 1080, 8);
-    const label = qs('#gmSizeLabel'); if (label) label.textContent = fitted.size + 'px';
-    const size = qs('#gmSize'); if (size && gm.autoFit) size.value = fitted.size;
-  }
-  const area = breaking ? { x: 0, y: 0, w: 1080, h: 1350 } : { x: 0, y: photoTop, w: 1080, h: 1350 - photoTop };
-  const rects = photoRects(mode === 'breaking' ? (gm.photos.length >= 4 ? 'quad' : gm.photos.length === 3 ? 'triple' : gm.photos.length === 2 ? 'split' : 'single') : (mode === 'breaking' ? 'single' : mode), area);
-  gm.rects = rects.map((r, i) => ({ ...r, i }));
-  rects.forEach((r, i) => drawPhoto(ctx, imgs[i] || null, r, gm.photos[i] || { zoom: 100, panX: 0, panY: 0 }));
-  if (rects.length > 1) {
-    ctx.fillStyle = RED;
-    if (rects.length === 2) ctx.fillRect(area.x + area.w / 2 - 3, area.y, 6, area.h);
-    if (rects.length === 3) { ctx.fillRect(area.x + area.w / 2 - 3, area.y, 6, area.h); ctx.fillRect(area.x + area.w / 2, area.y + area.h / 2 - 3, area.w / 2, 6); }
-    if (rects.length === 4) { ctx.fillRect(area.x + area.w / 2 - 3, area.y, 6, area.h); ctx.fillRect(area.x, area.y + area.h / 2 - 3, area.w, 6); }
-  }
-  if (breaking) {
-    ctx.fillStyle = RED; ctx.fillRect(0, 1188, 1080, 162);
-    ctx.fillStyle = '#fff'; ctx.font = font(92); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('BREAKING', 540, 1269);
-    ctx.textAlign = 'left';
-  } else if (gm.watermark) {
-    ctx.save();
-    ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.65)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
-    ctx.font = font(40); ctx.textBaseline = 'alphabetic';
-    ctx.fillText('AMERICAN', 28, 1350 - 78);
-    ctx.fillText('PATRIOT NEWS', 28, 1350 - 32);
-    ctx.restore();
-  }
-  const z = qs('#gmZoomLabel'); const p = gm.photos[gm.active]; if (z && p) z.textContent = Math.round(p.zoom || 100) + '%';
-}
-function photoRects(mode, area) {
-  const { x, y, w, h } = area;
-  if (mode === 'split') return [{ x, y, w: w / 2, h }, { x: x + w / 2, y, w: w / 2, h }];
-  if (mode === 'triple') return [{ x, y, w: w / 2, h }, { x: x + w / 2, y, w: w / 2, h: h / 2 }, { x: x + w / 2, y: y + h / 2, w: w / 2, h: h / 2 }];
-  if (mode === 'quad') return [{ x, y, w: w / 2, h: h / 2 }, { x: x + w / 2, y, w: w / 2, h: h / 2 }, { x, y: y + h / 2, w: w / 2, h: h / 2 }, { x: x + w / 2, y: y + h / 2, w: w / 2, h: h / 2 }];
-  return [{ x, y, w, h }];
-}
-function thumbOf() {
-  const src = qs('#gmCanvas');
-  const c = document.createElement('canvas');
-  c.width = 216; c.height = 270;
-  c.getContext('2d').drawImage(src, 0, 0, 216, 270);
-  return c.toDataURL('image/jpeg', 0.7);
-}
-async function persistGraphic(close) {
+async function attachHqGraphic() {
   const d = draftById(gm.draftId); if (!d) return;
-  d.headline = gm.headline;
-  d.graphic = { layout: gm.layout, autoFit: gm.autoFit, headlineSize: Number(qs('#gmSize')?.value) || gm.headlineSize, watermark: gm.watermark, custom: true, active: gm.active, photos: gm.photos, thumb: thumbOf() };
-  const card = document.querySelector(`[data-draft="${CSS.escape(d.id)}"] .draft-headline`);
-  if (card) card.value = d.headline;
-  await api('/api/fb/drafts/save', { method: 'POST', body: { id: d.id, headline: d.headline, body: d.body, graphic: d.graphic } });
-  writeLocal();
-  renderDrafts();
-  if (close) qs('#graphicDlg')?.close();
-}
-function attachGraphic() { persistGraphic(true).then(() => toast('Graphic attached')).catch(e => toast(e.message)); }
-function downloadGraphic() {
-  const a = document.createElement('a');
-  a.href = qs('#gmCanvas').toDataURL('image/png');
-  a.download = 'american-patriot-news.png';
-  a.click();
+  try {
+    const canvas = makerCanvas();
+    if (!canvas) throw new Error('Graphic is still loading');
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.width = 216;
+    thumbCanvas.height = Math.max(1, Math.round(216 * canvas.height / canvas.width));
+    thumbCanvas.getContext('2d').drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+    const thumb = thumbCanvas.toDataURL('image/jpeg', 0.7);
+    d.graphic = {
+      layout: 'auto', autoFit: true, headlineSize: 105, watermark: true, custom: true, active: 0,
+      photos: gm.photos.map(url => ({ url, zoom: 100, panX: 0, panY: 0 })),
+      thumb,
+    };
+    const saved = await api('/api/fb/drafts/save', { method: 'POST', body: { id: d.id, headline: d.headline, body: d.body, graphic: d.graphic } });
+    upsert(saved.draft);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    if (dataUrl.length <= 900000 && (saved.draft.images || []).length < 8) {
+      try {
+        const r = await api('/api/fb/drafts/image', { method: 'POST', body: { id: d.id, dataUrl } });
+        upsert(r.draft);
+      } catch { /* thumbnail is already saved on the draft */ }
+    }
+    writeLocal();
+    renderDrafts();
+    closeHqMaker();
+    toast('Graphic attached');
+  } catch (err) {
+    toast(err.message || 'Could not attach the graphic');
+  }
 }
 
 document.addEventListener('click', async e => {
