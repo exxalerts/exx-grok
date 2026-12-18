@@ -266,12 +266,18 @@ async function route(req, res) {
       return json(res, 200, { trending: state.trending, trendError: state.trendError, updated: state.updated.trends });
     }
     // Shared "Posted" marks (everyone behind the password sees the same ones)
-    if (p === '/api/posted' && req.method === 'GET') return json(res, 200, { marks: await Marks.list(), backend: Marks.backend() });
+    if (p === '/api/posted' && req.method === 'GET') return json(res, 200, { marks: await Marks.list(), backend: Marks.backend(), accounts: Marks.ACCOUNTS });
     if (p === '/api/posted' && req.method === 'POST') {
-      const { id, posted, title } = await readJson(req);
+      const { id, posted, title, account } = await readJson(req);
       if (!id || typeof id !== 'string') return json(res, 400, { error: 'bad request' });
-      try { const mark = await Marks.set(id, !!posted, title); return json(res, 200, { id, posted: !!mark, mark }); }
-      catch (e) { return json(res, 502, { error: 'Could not save the mark: ' + e.message }); }
+      if (account != null && account !== '' && !Marks.isAccount(account)) return json(res, 400, { error: 'account must be APN, TP, CR, or CK' });
+      try {
+        const mark = await Marks.set(id, posted !== false && posted !== 0 && posted !== '0', title, account || '');
+        return json(res, 200, { id, posted: !!mark, mark, accounts: mark?.postedAccounts || [] });
+      } catch (e) {
+        const code = e.code === 400 ? 400 : 502;
+        return json(res, code, { error: code === 400 ? e.message : 'Could not save the mark: ' + e.message });
+      }
     }
     if (p === '/api/refresh' && req.method === 'POST') {
       const body = await readJson(req).catch(() => ({}));
@@ -484,8 +490,19 @@ async function route(req, res) {
     }
     if (p === '/api/fb/drafts/posted' && req.method === 'POST') {
       const b = await readJson(req);
-      try { return json(res, 200, { draft: FB.setPosted(b.id, b) }); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const draft = FB.setPosted(b.id, b);
+        const title = draft.source?.title || draft.headline || '';
+        const ids = [...new Set([draft.storyId, draft.source?.url].filter(Boolean))];
+        try {
+          if (b.posted === false && !b.account) {
+            for (const id of ids) await Marks.set(id, false, title);
+          } else if (b.account) {
+            for (const id of ids) await Marks.set(id, b.posted !== false, title, b.account);
+          }
+        } catch { /* draft mark still saved */ }
+        return json(res, 200, { draft });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/restore' && req.method === 'POST') {
       try { return json(res, 200, FB.restore(await readJson(req))); }

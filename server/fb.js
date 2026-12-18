@@ -89,6 +89,7 @@ function publicStory(s) {
 }
 function publicDraft(d) {
   const { extra, ...rest } = d;
+  if (rest.posted) rest.posted = packPosted(rest.posted);
   return rest;
 }
 
@@ -139,6 +140,7 @@ export async function init(dataDir) {
   } catch { /* file copy stands */ }
   state.stories = Array.isArray(best?.stories) ? best.stories : [];
   state.drafts = Array.isArray(best?.drafts) ? best.drafts : [];
+  for (const d of state.drafts) if (d?.posted) d.posted = packPosted(d.posted);
   state.updated = best?.updated || 0;
   state.error = '';
   const now = Date.now();
@@ -587,12 +589,37 @@ export function removeDraft(id) {
   return { ok: true };
 }
 
-const ACCOUNTS = new Set(['APN', 'TP', 'CK']);
+const ACCOUNT_ORDER = ['APN', 'TP', 'CR', 'CK'];
+const ACCOUNTS = new Set(ACCOUNT_ORDER);
+function postedAccountsOf(p) {
+  const accounts = [];
+  const add = a => {
+    const u = String(a || '').toUpperCase();
+    if (ACCOUNTS.has(u) && !accounts.includes(u)) accounts.push(u);
+  };
+  if (Array.isArray(p?.accounts)) p.accounts.forEach(add);
+  add(p?.account);
+  if (Array.isArray(p?.postedAccounts)) p.postedAccounts.forEach(add);
+  return ACCOUNT_ORDER.filter(a => accounts.includes(a));
+}
+function packPosted(p) {
+  if (!p?.at && !postedAccountsOf(p).length) return null;
+  const accounts = postedAccountsOf(p);
+  if (!accounts.length) accounts.push('APN');
+  return { at: Number(p.at) || Date.now(), account: accounts[0], accounts, postedAccounts: accounts };
+}
 export function setPosted(id, { posted, account }) {
   const d = must(id);
+  const acct = account == null || account === '' ? '' : String(account).toUpperCase();
+  if (acct && !ACCOUNTS.has(acct)) throw bad('Choose APN, TP, CR, or CK.');
   if (posted) {
-    const acct = ACCOUNTS.has(account) ? account : 'APN';
-    d.posted = { at: Date.now(), account: acct };
+    const current = packPosted(d.posted) || { at: Date.now(), accounts: [] };
+    const next = acct || 'APN';
+    const accounts = ACCOUNT_ORDER.filter(a => current.accounts.includes(a) || a === next);
+    d.posted = { at: current.at || Date.now(), account: accounts[0], accounts, postedAccounts: accounts };
+  } else if (acct && d.posted) {
+    const accounts = postedAccountsOf(d.posted).filter(a => a !== acct);
+    d.posted = accounts.length ? { at: d.posted.at || Date.now(), account: accounts[0], accounts, postedAccounts: accounts } : null;
   } else d.posted = null;
   d.updated = Date.now();
   save();
@@ -618,7 +645,7 @@ export function restore({ drafts } = {}) {
       graphic: packGraphic(raw.graphic),
       scheduleAt: String(raw.scheduleAt || '').slice(0, 40),
       scheduleNote: String(raw.scheduleNote || '').slice(0, 300),
-      posted: raw.posted?.at ? { at: Number(raw.posted.at) || Date.now(), account: ACCOUNTS.has(raw.posted.account) ? raw.posted.account : 'APN' } : null,
+      posted: raw.posted?.at || postedAccountsOf(raw.posted).length ? packPosted(raw.posted) : null,
       sources: Array.isArray(raw.sources) ? raw.sources.slice(0, 8) : [],
       created: Number(raw.created) || Date.now(),
       updated: Date.now(),
