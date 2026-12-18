@@ -439,7 +439,10 @@ async function route(req, res) {
   if (!file.startsWith(PUBLIC)) return send(res, 403, 'forbidden', 'text/plain');
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
   const ext = path.extname(file);
-  send(res, 200, fs.readFileSync(file), MIME[ext] || 'application/octet-stream', { 'Cache-Control': ext === '.html' || p === '/sw.js' ? 'no-cache' : 'public, max-age=300' });
+  const headers = { 'Cache-Control': ext === '.html' || p === '/sw.js' ? 'no-cache' : 'public, max-age=300' };
+  // Same-origin graphic-maker iframes need clipboard access for Copy graphic.
+  if (ext === '.html') headers['Permissions-Policy'] = 'clipboard-read=(self), clipboard-write=(self)';
+  send(res, 200, fs.readFileSync(file), MIME[ext] || 'application/octet-stream', headers);
 }
 
 const server = http.createServer((req, res) => {
