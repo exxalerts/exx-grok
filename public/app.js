@@ -10,9 +10,7 @@ const SRC_RGB = {
   '@EricLDaugh': '59 130 246', '@LeadingReport': '234 88 12', '@CollinRugg': '16 185 129', '@Breaking911': '220 38 38', '@NickSortor': '168 85 247', '@nicksortor': '168 85 247',
 };
 const TONE = { nat: '11 42 91', loc: '191 87 0', pol: '75 31 111', int: '139 26 26', x: '100 116 139', fb: '24 119 242', ig: '225 48 108' };
-const NAT_SOURCES = ['All', 'Fox News', 'CNN', 'ABC News', 'NBC News', 'The Independent', 'Axios', 'The Hill', 'Associated Press'];
-
-const S = { posted: {}, status: null, feeds: null, q: '', natSrc: 'All', drafts: new Map(), cards: new Map(), sel: null, lastUpdated: 0 };
+const S = { posted: {}, status: null, feeds: null, q: '', drafts: new Map(), cards: new Map(), sel: null, lastUpdated: 0 };
 export const POSTED_ACCOUNTS = ['APN', 'TP', 'CR', 'CK'];
 window.__exx = S; // handy for debugging in DevTools
 
@@ -68,10 +66,10 @@ const imgUrl = u => '/api/img?u=' + encodeURIComponent(u);
 function renderStatus() {
   const s = S.status;
   const k = $('#keys'); k.replaceChildren(
-    h('span', { class: 'key' + (s.keys.ai ? ' on' : ''), title: s.keys.ai ? 'AI writing on (' + s.model + ')' : 'AI key missing' }, 'AI'),
-    h('span', { class: 'key' + (s.keys.xRead ? ' on' : ''), title: s.keys.xRead ? 'X trends on' : 'X read keys missing' }, 'X'),
-    s.publish === false ? h('span', { class: 'key', title: 'Posting to X is off on this shared version' }, 'Publish off') :
-    h('span', { class: 'key' + (s.keys.xPost ? ' on' : ''), title: s.keys.xPost ? (s.dryRun ? 'Publish in DRY RUN' : 'Publishing on') : 'X posting keys missing' }, s.dryRun ? 'Publish (dry run)' : 'Publish'));
+    h('span', { class: 'key' + (s.keys.ai ? ' on' : '') }, 'AI'),
+    h('span', { class: 'key' + (s.keys.xRead ? ' on' : '') }, 'X'),
+    s.publish === false ? h('span', { class: 'key' }, 'Publish off') :
+    h('span', { class: 'key' + (s.keys.xPost ? ' on' : '') }, s.dryRun ? 'Publish (dry run)' : 'Publish'));
   $('#notices').replaceChildren(...s.notices.map(n => h('div', { class: 'notice ' + n.level }, n.text)));
   $('#pubUser').textContent = '@' + s.username;
   const lo = $('#logout'); if (lo) lo.hidden = !s.auth;
@@ -113,8 +111,8 @@ function buildTrendRow(it) {
       postedMarksEl(),
       h('span', { class: 'meta muted small', title: meta }, meta),
       h('a', { class: 'trend-view', href: it.url, target: '_blank', rel: 'noreferrer' }, 'View'),
-      h('button', { class: 'btn btn-tone gen-short', title: 'Generate short post', onclick: () => generate(it.id, 'short') }, 'Short'),
-      h('button', { class: 'btn btn-tone gen-long', title: 'Generate long post', onclick: () => generate(it.id, 'long') }, 'Long'),
+      h('button', { class: 'btn btn-tone gen-short', onclick: () => generate(it.id, 'short') }, 'Short'),
+      h('button', { class: 'btn btn-tone gen-long', onclick: () => generate(it.id, 'long') }, 'Long'),
       postedBtn(it)),
     h('div', { class: 'editor', hidden: true }));
   return el;
@@ -139,10 +137,7 @@ function renderTrending() {
     const src = $('#src-trend-' + plat);
     const count = $('#n-trend-' + plat);
     if (count) count.textContent = items.length;
-    if (src) {
-      src.textContent = col.source || '';
-      src.title = col.sourceNote || col.error || col.source || '';
-    }
+    if (src) src.textContent = col.source || '';
     if (!body) continue;
     if (!items.length) {
       const empty = S.q ? 'No trending topics match your filter.' : (col.error || 'No trending topics right now.');
@@ -161,34 +156,28 @@ function matches(it) {
   const q = S.q.trim().toLowerCase();
   return !q || `${it.title} ${it.summary || ''} ${it.src} ${it.loc || ''}`.toLowerCase().includes(q);
 }
-function renderChips() {
-  $('#srcChips').replaceChildren(...NAT_SOURCES.map(s => h('button', {
-    class: 'chip' + (S.natSrc === s ? ' active' : ''), style: { '--c': SRC_RGB[s] || TONE.nat },
-    onclick: () => { S.natSrc = s; renderChips(); renderColumns(); },
-  }, s === 'All' ? 'All national' : s)));
-}
 function renderColumns(only) {
   const f = S.feeds; if (!f) return;
   const want = col => !only || only === col;
   if (want('nat')) {
-    const nat = f.national.filter(i => (S.natSrc === 'All' || i.src === S.natSrc) && matches(i));
+    const nat = f.national.filter(matches);
     fill('nat', nat);
     const down = Object.entries(f.nationalStatus || {}).filter(([, v]) => !v.ok).map(([k]) => k);
-    $('#m-nat').textContent = down.length ? `Couldn't reach: ${down.join(', ')}. They'll be retried on the next refresh.` : '';
+    $('#m-nat').textContent = down.length ? `Couldn't reach: ${down.join(', ')}.` : '';
   }
   if (want('loc')) {
     fill('loc', f.local.filter(matches));
-    $('#m-loc').textContent = f.localError || (f.localMode === 'keywords' ? 'Picked by keywords. Add an AI key for smarter picks based on what does well on your account.' : '');
+    $('#m-loc').textContent = f.localError || '';
   }
   if (want('pol')) {
     fill('pol', (f.political || []).filter(matches));
     const pdown = Object.entries(f.politicalStatus || {}).filter(([, v]) => !v.ok).map(([k]) => k);
-    $('#m-pol').textContent = f.politicalError || (pdown.length ? `Couldn't reach: ${pdown.join(', ')}. They'll be retried on the next refresh.` : '');
+    $('#m-pol').textContent = f.politicalError || (pdown.length ? `Couldn't reach: ${pdown.join(', ')}.` : '');
   }
   if (want('int')) {
     fill('int', (f.international || []).filter(matches));
     const idown = Object.entries(f.internationalStatus || {}).filter(([, v]) => !v.ok).map(([k]) => k);
-    $('#m-int').textContent = f.internationalError || (idown.length ? `Couldn't reach: ${idown.join(', ')}. They'll be retried on the next refresh.` : '');
+    $('#m-int').textContent = f.internationalError || (idown.length ? `Couldn't reach: ${idown.join(', ')}.` : '');
   }
 }
 function fill(col, items, opts = {}) {
@@ -235,7 +224,7 @@ function buildCard(it, col) {
   const el = h('article', { class: 'card', tabindex: '0', 'data-id': it.id, style: { '--tone': tone }, onfocusin: () => select(it.id, false) },
     isX ? null : h('div', { class: 'pic' }, h('img', { alt: '', loading: 'lazy', decoding: 'async' })),
     h('div', { class: 'meta' }, h('span', { class: 'pill', style: { '--c': SRC_RGB[it.src] || tone } }, it.src), h('span', {}, fmtTime(it.ts)), it.loc ? h('span', {}, '· ' + it.loc) : null,
-      it.video ? h('span', { title: 'Footage likely exists' }, '· 🎥 video likely') : null,
+      it.video ? h('span', {}, '· 🎥 video likely') : null,
       postedMarksEl()),
     isX ? h('div', { class: 'x-text' }, it.title) : h('div', { class: 'title' }, it.title),
     !isX ? h('div', { class: 'sum' }, it.summary || '') : null,
@@ -287,9 +276,6 @@ function paintPosted(btn, it) {
   btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   btn.setAttribute('aria-haspopup', 'menu');
   btn.textContent = on ? 'Posted ✓' : 'Posted';
-  btn.title = on
-    ? `Posted${accts.length ? ' to ' + accts.join(', ') : ''}. Click to mark APN, TP, CR, or CK.`
-    : 'Mark as posted to APN, TP, CR, or CK so coworkers know it is taken';
 }
 function paintMarks(el, it) {
   const box = el?.querySelector('.posted-marks');
@@ -425,7 +411,7 @@ async function generate(id, mode) {
   c.el.querySelectorAll('.gen-short,.gen-long').forEach(b => b.classList.toggle('active', b === btn));
   if (!S.status.keys.ai) {
     d.mode = mode; if (!d.text) d.text = d.orig = '';
-    renderEditor(id, 'AI key missing: add AI_API_KEY to .env and restart to generate drafts. You can still type your own post here.');
+    renderEditor(id, 'AI key missing.');
     return;
   }
   btn.classList.add('busy');
@@ -442,7 +428,7 @@ function renderEditor(id, note = '', isErr = false) {
   const c = S.cards.get(id); const d = draftOf(id); const box = c.el.querySelector('.editor');
   box.hidden = false;
   const limit = 280;
-  const ta = h('textarea', { rows: d.mode === 'long' ? 11 : 4, spellcheck: 'true', placeholder: 'Write or edit your post…' });
+  const ta = h('textarea', { rows: d.mode === 'long' ? 11 : 4, spellcheck: 'true', placeholder: 'Post' });
   ta.value = d.text;
   const counter = h('div', { class: 'counter' });
   const upd = () => {
@@ -460,17 +446,17 @@ function renderEditor(id, note = '', isErr = false) {
   if (d.media) preview.append(d.media.kind === 'video' ? h('video', { src: d.media.url, controls: true, playsinline: true }) : h('img', { src: d.media.url, alt: d.media.name }),
     h('button', { class: 'btn btn-ghost rm', onclick: () => { URL.revokeObjectURL(d.media.url); d.media = null; renderEditor(id); } }, 'Remove'),
     h('div', { class: 'small muted' }, `${d.media.name} · ${(d.media.file.size / 1048576).toFixed(1)} MB`));
-  const pubBtn = h('button', { class: 'btn btn-strong', onclick: () => openPublish(id), title: 'Publish (Ctrl+Enter)' }, 'Publish');
+  const pubBtn = h('button', { class: 'btn btn-strong', onclick: () => openPublish(id) }, 'Publish');
   box.replaceChildren(
     ta, counter,
-    canPub ? h('div', { class: 'attach' }, h('span', { class: 'muted' }, 'Attach photo or video:'), file) : '',
+    canPub ? h('div', { class: 'attach' }, file) : '',
     preview,
     h('div', { class: 'actions' },
       canPub ? pubBtn : '',
       h('button', { class: 'btn btn-tone', onclick: async () => { try { await navigator.clipboard.writeText(ta.value); toast('Copied'); } catch { toast('Copy blocked, select the text instead'); } } }, 'Copy'),
       h('button', { class: 'btn btn-tone', onclick: () => { d.text = d.orig; renderEditor(id); }, disabled: !d.orig }, 'Reset draft'),
       h('button', { class: 'btn btn-tone', onclick: () => openVideo(S.cards.get(id).item, d, { api, toast, imgUrl, setMedia: f => setMedia(id, f), status: S.status }) }, 'Generate Video'),
-      h('button', { class: 'btn btn-ghost', onclick: () => generate(id, d.mode || 'short'), disabled: !S.status.keys.ai, title: 'Write a fresh version' }, 'Regenerate')),
+      h('button', { class: 'btn btn-ghost', onclick: () => generate(id, d.mode || 'short'), disabled: !S.status.keys.ai }, 'Regenerate')),
     note ? h('div', { class: 'note' + (isErr ? ' err' : '') }, note) : null);
   upd();
 }
@@ -559,13 +545,12 @@ function renderUpdated() {
   const last = Math.max(S.feeds.updated.news || 0, S.feeds.updated.x || 0, S.feeds.updated.trends || 0, S.feeds.updated.national || 0, S.feeds.updated.local || 0, S.feeds.updated.political || 0, S.feeds.updated.international || 0, S.feeds.updated.top || 0);
   if (last) {
     const hm = fmtUpdated(last);
-    const next = (S.feeds.updated.news || last) + (S.status?.refresh?.news || 10) * 60e3 - Date.now();
     const el = $('#updated');
-    if (el) { el.textContent = `Updated ${hm}`; el.title = `Last automatic refresh ${ago(last)} · next in ${Math.max(0, Math.ceil(next / 60e3))}m`; }
+    if (el) el.textContent = `Updated ${hm}`;
   }
   document.querySelectorAll('.col-refresh').forEach(b => {
     if (['facebook', 'x4', 'x36'].includes(b.dataset.col)) return;
-    if (!b.disabled) b.title = refreshTitle(b.dataset.col);
+    if (!b.disabled) b.setAttribute('aria-label', refreshTitle(b.dataset.col));
   });
 }
 
@@ -596,7 +581,7 @@ function applyColumn(col, f) {
 async function refreshCol(col) {
   const buttons = [...document.querySelectorAll(`.col-refresh[data-col="${col}"]`)];
   if (buttons.some(b => b.disabled)) return;
-  buttons.forEach(b => { b.classList.add('spinning'); b.disabled = true; b.setAttribute('aria-busy', 'true'); b.title = `Refreshing ${COL_LABEL[col] || col}…`; });
+  buttons.forEach(b => { b.classList.add('spinning'); b.disabled = true; b.setAttribute('aria-busy', 'true'); b.setAttribute('aria-label', `Refreshing ${COL_LABEL[col] || col}`); });
   try {
     await api('/api/refresh?col=' + encodeURIComponent(col), { method: 'POST', body: { col } });
     const f = await api('/api/feeds');
@@ -606,7 +591,7 @@ async function refreshCol(col) {
     toast('Refresh failed: ' + e.message);
     renderUpdated();
   } finally {
-    buttons.forEach(b => { b.classList.remove('spinning'); b.disabled = false; b.removeAttribute('aria-busy'); b.title = refreshTitle(col); });
+    buttons.forEach(b => { b.classList.remove('spinning'); b.disabled = false; b.removeAttribute('aria-busy'); b.setAttribute('aria-label', refreshTitle(col)); });
   }
 }
 
@@ -648,7 +633,6 @@ document.addEventListener('keydown', e => {
   const inMaker = document.body.classList.contains('maker-open');
   if (k === 'escape' && (inClip || inMaker)) { if (inMaker) setMakerOpen(''); else setClipOpen(false); return; }
   if (k === '/') { e.preventDefault(); if (inClip) setClipOpen(false); if (inMaker) setMakerOpen(''); $('#q').focus(); return; }
-  if (k === '?') { $('#helpDlg').showModal(); return; }
   if (inClip || inMaker) return; // keep feed shortcuts inactive while Clip or a graphic maker is open
   if (k === 'r') refreshFocused();
   else if (['1', '2', '3', '4', '5'].includes(k)) { const col = ['nat', 'loc', 'pol', 'int', 'x36'][+k - 1]; const first = $('#b-' + col + ' .card'); $('#col-' + col)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (first && S.cards.get(first.dataset.id)) select(first.dataset.id); }
@@ -667,8 +651,6 @@ document.addEventListener('click', e => {
   e.preventDefault();
   refreshCol(b.dataset.col);
 });
-$('#help').addEventListener('click', () => $('#helpDlg').showModal());
-
 // ---------- light / dark theme ----------
 function currentTheme() {
   return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
@@ -686,7 +668,6 @@ function applyTheme(theme, persist) {
   if (btn) {
     const next = t === 'light' ? 'dark' : 'light';
     btn.setAttribute('aria-label', 'Switch to ' + next + ' mode');
-    btn.title = 'Switch to ' + next + ' mode';
   }
 }
 applyTheme(currentTheme(), false);
@@ -703,7 +684,6 @@ window.addEventListener('appinstalled', () => { $('#install').hidden = true; toa
 async function boot() {
   for (const col of ['nat', 'loc', 'pol', 'int']) $('#b-' + col).replaceChildren(...Array.from({ length: 3 }, () => h('div', { class: 'skeleton' })));
   for (const plat of TREND_PLATFORMS) $('#b-trend-' + plat)?.replaceChildren(h('div', { class: 'trend-empty muted' }, 'Loading…'));
-  renderChips();
   try { S.status = await api('/api/status'); renderStatus(); }
   catch { $('#notices').replaceChildren(h('div', { class: 'notice' }, 'Cannot reach the app server. Is it running? Start it with "npm start" in the app folder.')); return; }
   try { await loadFeeds(); } catch (e) { toast('Could not load stories: ' + e.message); }
@@ -958,9 +938,12 @@ function paintClipBar(prog, { stage, eta, detail, ready, foreign } = {}) {
   const etaEl = $('#clipEta');
   etaEl.textContent = ready ? (eta || 'Ready for next clip') : (eta || '');
   etaEl.classList.toggle('ready', !!ready);
-  if (detail) $('#clipProgText').textContent = detail;
-  else if (ready) $('#clipProgText').textContent = 'Only one clip can run at a time. This bar shows download + encode progress and how long is left.';
-  else if (foreign) $('#clipProgText').textContent = 'Another clip is running on this shared app. Prepare MP4 stays disabled until it finishes.';
+  const progText = $('#clipProgText');
+  if (progText) {
+    if (detail) progText.textContent = detail;
+    else if (foreign) progText.textContent = 'Another clip is in progress';
+    else progText.textContent = '';
+  }
   if (!C.ownBusy) $('#clipGo').disabled = !ready;
 }
 
@@ -1061,11 +1044,13 @@ function renderClipMeta(info) {
   $('#clipBadges').replaceChildren(...badges);
 
   const note = $('#clipLimitNote');
-  if (info.tooLongForWhole) {
-    note.textContent = `This video is ${info.durationText} (whole-video cap is 15:00). Enter Start and End times up to 10:00 to clip a section.`;
-    note.hidden = false;
-  } else {
-    note.hidden = true;
+  if (note) {
+    if (info.tooLongForWhole) {
+      note.textContent = `This video is ${info.durationText}. Whole-video cap is 15:00.`;
+      note.hidden = false;
+    } else {
+      note.hidden = true;
+    }
   }
   $('#clipPreview').hidden = false;
   $('#clipStart').value = '0:00';

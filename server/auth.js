@@ -191,7 +191,6 @@ export function loginPage({ error = '', next = '/' } = {}) {
 <body>
   <form class="card" method="post" action="/login" autocomplete="current-password">
     <h1>exx.grok</h1>
-    <p>Enter the shared password to open the dashboard.</p>
     ${err}
     <label for="password">Password</label>
     <input id="password" name="password" type="password" required autofocus>

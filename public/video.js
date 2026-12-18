@@ -24,8 +24,7 @@ export function openVideo(item, draft, c) {
   $('#vCaps').value = headline;
   $('#vOut').hidden = true; $('#vAttach').hidden = true; $('#vDl').hidden = true; $('#vProg').textContent = '';
   $('#vPlan').disabled = !c.status.keys.ai;
-  $('#vPlan').title = c.status.keys.ai ? '' : 'Needs AI_API_KEY in .env';
-  if (!c.status.keys.ai) $('#vPlanOut').replaceChildren(el('div', { class: 'small muted' }, 'Footage ideas need an AI key. Search links below still work:'), searchLinks([item.title + ' video', item.title + ' bodycam']));
+  if (!c.status.keys.ai) $('#vPlanOut').replaceChildren(searchLinks([item.title + ' video', item.title + ' bodycam']));
   if (!('MediaRecorder' in window)) $('#vProg').textContent = 'This browser cannot record video. Use Google Chrome.';
   renderAssets();
   dlg().showModal();
@@ -73,8 +72,8 @@ function renderAssets() {
   $('#vAssets').replaceChildren(...assets.map((a, i) => el('div', { class: 'v-asset', title: a.name },
     a.kind === 'video' ? el('video', { src: a.url, muted: '', preload: 'metadata' }) : el('img', { src: a.url, alt: '' }),
     el('span', { class: 'tag', text: a.kind === 'video' ? 'clip' : 'photo' }),
-    el('button', { text: '✕', title: 'Remove', onclick: () => { if (a.own) URL.revokeObjectURL(a.url); assets.splice(i, 1); renderAssets(); } }))));
-  if (!assets.length) $('#vAssets').append(el('span', { class: 'small muted', text: 'No photo for this story yet. Add an image or clip, or the video will use a branded title card.' }));
+    el('button', { text: '✕', 'aria-label': 'Remove', onclick: () => { if (a.own) URL.revokeObjectURL(a.url); assets.splice(i, 1); renderAssets(); } }))));
+  if (!assets.length) $('#vAssets').append(el('span', { class: 'small muted', text: 'No photo yet.' }));
 }
 dlg().querySelector('[data-close]').addEventListener('click', () => dlg().close());
 
