@@ -481,7 +481,7 @@ async function route(req, res) {
     }
     if (p === '/api/fb/drafts/posted' && req.method === 'POST') {
       const b = await readJson(req);
-      try { return json(res, 200, { draft: FB.setPosted(b.id, b) }); }
+      try { return json(res, 200, FB.setPosted(b.id, b)); }
       catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/restore' && req.method === 'POST') {

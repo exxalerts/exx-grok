@@ -2,7 +2,12 @@
 import { api, toast } from './app.js';
 
 const qs = s => document.querySelector(s);
-const S = { stories: [], drafts: [], sheet: null, fb: null, q: '' };
+const S = { stories: [], drafts: [], siteMarks: {}, sheet: null, fb: null, q: '' };
+const PAGES = [
+  { id: 'APN', label: 'APN', name: 'American Patriot News' },
+  { id: 'TP', label: 'TP', name: 'Trending Politics' },
+  { id: 'CK', label: 'CK', name: 'Clayton Keirns' },
+];
 const TAGS = { hero: 'Hero', villain: 'Villain', numbers: 'Numbers', faith: 'Faith', justice: 'Justice', culture: 'Culture', heroics: 'Human interest', link: 'Link' };
 const LS = 'exx-fb-drafts-v1';
 const RED = '#d92323';
@@ -26,6 +31,73 @@ const rangeCls = n => !n ? '' : n < 150 ? 'under' : n > 300 ? 'over' : 'in';
 const imgSrc = u => u?.startsWith('data:') ? u : '/api/img?u=' + encodeURIComponent(u || '');
 const matchQ = text => { const q = (window.__exx?.q || S.q || '').trim().toLowerCase(); return !q || String(text || '').toLowerCase().includes(q); };
 
+function normUrl(u) {
+  const raw = String(u || '').trim();
+  if (!raw) return '';
+  try {
+    const x = new URL(raw);
+    if (!/^https?:$/i.test(x.protocol)) return '';
+    let host = x.hostname.replace(/^www\./i, '').toLowerCase();
+    if (host === 'twitter.com' || host === 'mobile.twitter.com' || host === 'mobile.x.com') host = 'x.com';
+    const pathName = x.pathname.replace(/\/+$/, '');
+    const dropQuery = host === 'x.com';
+    const params = dropQuery ? [] : [...x.searchParams.entries()].filter(([k]) => !/^(utm_|fbclid$|gclid$|mc_|igshid$|si$|s$|t$|ref_src$|ref_url$)/i.test(k));
+    params.sort((a, b) => (a[0] === b[0] ? String(a[1]).localeCompare(String(b[1])) : a[0].localeCompare(b[0])));
+    const q = params.length ? '?' + params.map(([k, v]) => encodeURIComponent(k) + '=' + encodeURIComponent(v)).join('&') : '';
+    return host + pathName + q;
+  } catch { return ''; }
+}
+function sitesOf(d) {
+  const p = d?.posted;
+  if (!p) return [];
+  if (Array.isArray(p.postedSites) && p.postedSites.length) return p.postedSites;
+  if (p.account) {
+    const known = PAGES.some(a => a.id === p.account);
+    return [{ id: known ? p.account : 'other:' + String(p.account).toLowerCase(), label: p.account, name: p.account, custom: !known }];
+  }
+  return [];
+}
+function siteBadge(s) {
+  const known = PAGES.some(a => a.id === s.id);
+  return h('span', { class: 'site-badge site-' + (known ? s.id : 'other'), title: s.name || s.label || s.id }, '✓ ' + (s.label || s.id));
+}
+function badgeRow(sites, extra) {
+  if (!sites?.length) return null;
+  return h('div', { class: 'site-badges' + (extra ? ' ' + extra : '') }, ...sites.map(siteBadge));
+}
+function sitesFor(id, ...urls) {
+  const map = new Map();
+  const take = rec => { for (const s of rec?.postedSites || []) if (s?.id) map.set(s.id, s); };
+  if (id && S.siteMarks?.['id:' + id]) take(S.siteMarks['id:' + id]);
+  for (const u of urls) {
+    const n = normUrl(u);
+    if (n && S.siteMarks?.['url:' + n]) take(S.siteMarks['url:' + n]);
+  }
+  for (const d of S.drafts) {
+    const sites = sitesOf(d);
+    if (!sites.length) continue;
+    const idHit = id && d.storyId === id;
+    const urlsD = [d.source?.url, d.source?.pubUrl, ...(d.sources || []).map(s => s.url)];
+    const urlHit = urls.some(u => { const n = normUrl(u); return n && urlsD.some(x => normUrl(x) === n); });
+    if (idHit || urlHit) sites.forEach(s => map.set(s.id, s));
+  }
+  return [...map.values()];
+}
+function applyPosted(r) {
+  if (r?.draft) {
+    const i = S.drafts.findIndex(x => x.id === r.draft.id);
+    if (i >= 0) S.drafts[i] = r.draft; else S.drafts.unshift(r.draft);
+  }
+  if (r?.siteMarks) S.siteMarks = r.siteMarks;
+  if (Array.isArray(r?.stories)) S.stories = r.stories;
+  writeLocal();
+  renderDrafts();
+  renderPostedBtn();
+  renderStories();
+  if (S.sheet) renderSheet();
+  if (qs('#postedPanel') && !qs('#postedPanel').hidden) renderPostedPanel();
+}
+
 function readLocal() { try { return JSON.parse(localStorage.getItem(LS) || 'null'); } catch { return null; } }
 function writeLocal() {
   try {
@@ -34,7 +106,7 @@ function writeLocal() {
       graphic: d.graphic ? { ...d.graphic, thumb: (d.graphic.thumb || '').length > 60000 ? '' : d.graphic.thumb, photos: (d.graphic.photos || []).filter(p => p.url && !String(p.url).startsWith('data:')) } : null,
       images: (d.images || []).filter(i => i.url && !String(i.url).startsWith('data:')),
     }));
-    localStorage.setItem(LS, JSON.stringify({ drafts }));
+    localStorage.setItem(LS, JSON.stringify({ drafts, siteMarks: S.siteMarks || {} }));
   } catch { /* private mode or quota */ }
 }
 
@@ -55,10 +127,14 @@ async function loadFb() {
   S.fb = data;
   S.stories = data.stories || [];
   mergeDrafts(data.drafts || []);
+  const prevMarks = JSON.stringify(S.siteMarks || {});
+  S.siteMarks = data.siteMarks || {};
   writeLocal();
   renderStories();
   renderDrafts();
   renderPostedBtn();
+  if (S.sheet && JSON.stringify(S.siteMarks || {}) !== prevMarks) renderSheet();
+  if (qs('#postedPanel') && !qs('#postedPanel').hidden) renderPostedPanel();
   armPoll();
 }
 async function loadSheet() {
@@ -73,11 +149,13 @@ function armPoll() {
 
 function sheetCard(item) {
   const top = item.rank <= 3;
+  const sites = sitesFor(item.id, item.url);
   return h('article', { class: 'card x-sheet-card', style: { '--tone': '100 116 139' } },
     h('div', { class: 'meta' },
       h('span', { class: 'sheet-rank' + (top ? ' top' : ''), title: 'Rank ' + item.rank }, String(item.rank)),
       h('span', { class: 'pill', style: { '--c': '100 116 139' } }, item.account || 'X'),
       h('span', {}, item.dateText || '')),
+    badgeRow(sites, 'card-sites'),
     h('a', { class: 'x-text', href: item.url, target: '_blank', rel: 'noreferrer' }, item.title),
     h('div', { class: 'stats', style: { marginTop: '8px' } },
       h('span', { class: 'stat', title: (item.impressions || '') + ' impressions' }, h('b', {}, item.impressionsCompact || item.impressions || '0'), ' impressions'),
@@ -105,6 +183,7 @@ function renderSheet() {
 
 function storyCard(s) {
   const open = S.drafts.find(d => d.storyId === s.id && !d.posted);
+  const sites = sitesFor(s.id, s.url, s.pubUrl);
   return h('article', { class: 'card', 'data-id': s.id, style: { '--tone': '21 128 61' } },
     s.image ? h('div', { class: 'pic' }, h('img', { alt: '', src: imgSrc(s.image) })) : null,
     h('div', { class: 'meta' },
@@ -112,6 +191,7 @@ function storyCard(s) {
       h('span', {}, ago(s.ts || s.added)),
       s.tag ? h('span', {}, '· ' + (TAGS[s.tag] || s.tag)) : null,
       s.who ? h('span', {}, '· ' + s.who) : null),
+    badgeRow(sites, 'card-sites'),
     h('div', { class: 'title' }, s.title),
     s.summary ? h('div', { class: 'sum' }, s.summary) : null,
     h('div', { class: 'links' }, h('a', { href: s.url, target: '_blank', rel: 'noreferrer' }, 'Open source')),
@@ -301,65 +381,150 @@ async function copyDraft(id, btn) {
   setTimeout(() => { btn.textContent = old; btn.classList.remove('copied'); }, 1200);
 }
 
-function askAccount() {
-  return new Promise(resolve => {
-    const dlg = h('dialog', { class: 'dlg' },
-      h('div', { class: 'dlg-inner' },
-        h('h3', {}, 'Which account posted this?'),
-        h('div', { class: 'acct-row', style: { marginTop: '12px' } },
-          h('button', { type: 'button', class: 'btn', 'data-acct': 'APN', style: { background: '#15803d', color: '#fff' } }, 'APN'),
-          h('button', { type: 'button', class: 'btn', 'data-acct': 'TP', style: { background: '#dc2626', color: '#fff' } }, 'TP'),
-          h('button', { type: 'button', class: 'btn', 'data-acct': 'CK', style: { background: '#2563eb', color: '#fff' } }, 'CK')),
-        h('div', { class: 'dlg-actions' }, h('button', { type: 'button', class: 'btn btn-ghost', 'data-acct': '' }, 'Cancel'))));
-    dlg.addEventListener('click', e => {
-      const b = e.target.closest('[data-acct]');
-      if (!b) return;
-      dlg.close();
-      resolve(b.dataset.acct || null);
-    });
-    dlg.addEventListener('close', () => { dlg.remove(); });
-    document.body.append(dlg);
-    dlg.showModal();
-  });
-}
-
 function openPosted(d) {
-  const dlg = h('dialog', { class: 'dlg' },
+  if (!d) return;
+  document.querySelectorAll('#acctDlg').forEach(el => el.remove());
+  let current = d;
+  const note = h('p', { class: 'acct-already', role: 'status' });
+  const currentRow = h('div', { class: 'site-badges acct-current' });
+  const buttons = PAGES.map(p => h('button', {
+    type: 'button', class: 'btn acct-btn acct-' + p.id, 'data-acct': p.id, 'data-name': p.name, 'aria-pressed': 'false', title: p.name,
+  }, p.label));
+  const other = h('input', { class: 'acct-other-input', type: 'text', maxlength: '40', placeholder: 'Page or site name', 'aria-label': 'Other site or page' });
+  const addBtn = h('button', { type: 'button', class: 'btn btn-strong', 'data-add': '1' }, 'Add');
+  const unpostBtn = h('button', { type: 'button', class: 'btn btn-ghost', 'data-do': 'unpost' }, 'Unpost');
+  const confirm = h('div', { class: 'unpost-confirm', hidden: true },
+    h('p', {}, 'Return this post to Post Drafts and clear its site markers?'),
+    h('div', { class: 'unpost-actions' },
+      h('button', { type: 'button', class: 'btn btn-delete', 'data-do': 'unpost-yes' }, 'Unpost'),
+      h('button', { type: 'button', class: 'btn btn-ghost', 'data-do': 'unpost-no' }, 'Cancel')));
+  const preview = h('pre', { class: 'pub-text acct-preview' });
+  const dlg = h('dialog', { id: 'acctDlg', class: 'dlg acct-dlg', 'aria-labelledby': 'acctTitle' },
     h('div', { class: 'dlg-inner' },
-      h('h3', {}, d.headline || d.source?.title || 'Posted'),
-      h('p', { class: 'small' }, h('b', { class: 'acct-' + (d.posted?.account || 'APN') }, d.posted?.account || 'APN'), ' · ' + new Date(d.posted.at).toLocaleString()),
-      d.graphic?.thumb ? h('img', { src: d.graphic.thumb, alt: '', style: { width: '144px', borderRadius: '8px' } }) : null,
-      h('pre', { class: 'pub-text' }, [d.headline, d.body].filter(Boolean).join('\n\n')),
+      h('h3', { id: 'acctTitle' }, 'Which account posted this?'),
+      h('p', { class: 'muted small acct-lead' }, 'APN is American Patriot News, TP is Trending Politics, CK is Clayton Keirns. A check means that page already has this post.'),
+      h('p', { class: 'acct-story' }),
+      h('div', { class: 'acct-row' }, ...buttons),
+      note,
+      currentRow,
+      h('label', { class: 'acct-other-label small', for: 'acctOther' }, 'Other site/page'),
+      h('div', { class: 'acct-other' }, other, addBtn),
+      preview,
       d.source?.url ? h('a', { href: d.source.url, target: '_blank', rel: 'noreferrer' }, 'Open source') : null,
-      h('div', { class: 'dlg-actions' },
-        h('button', { type: 'button', class: 'btn btn-ghost', 'data-do': 'unpost' }, 'Unpost'),
+      h('div', { class: 'dlg-actions acct-actions' },
+        unpostBtn,
         h('button', { type: 'button', class: 'btn btn-delete', 'data-do': 'delete' }, 'Delete'),
-        h('button', { type: 'button', class: 'btn btn-strong', 'data-do': 'close' }, 'Close'))));
+        h('button', { type: 'button', class: 'btn btn-strong', 'data-do': 'close' }, 'Done')),
+      confirm));
+  other.id = 'acctOther';
+
+  function popupSites() {
+    const map = new Map();
+    for (const s of sitesFor(current.storyId, current.source?.url, current.source?.pubUrl, ...(current.sources || []).map(s => s.url))) map.set(s.id, s);
+    for (const s of sitesOf(current)) map.set(s.id, s);
+    return [...map.values()];
+  }
+
+  function paint() {
+    const sites = popupSites();
+    dlg.querySelector('.acct-story').textContent = current.headline || current.source?.title || '';
+    for (const b of buttons) {
+      const on = sites.some(s => s.id === b.dataset.acct);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.title = on ? 'Already posted to ' + b.dataset.name : b.dataset.name;
+      b.textContent = (on ? '✓ ' : '') + b.dataset.acct;
+    }
+    currentRow.replaceChildren(...(sites.length ? sites.map(siteBadge) : [h('span', { class: 'muted small' }, 'Not posted to a page yet.')]));
+    const text = [current.headline, current.body].filter(Boolean).join('\n\n');
+    preview.hidden = !text;
+    preview.textContent = text;
+    unpostBtn.hidden = !sites.length;
+    if (!sites.length) confirm.hidden = true;
+  }
+
+  function say(text, acct) {
+    note.textContent = text;
+    note.className = 'acct-already' + (acct ? ' acct-' + acct : '');
+  }
+
+  async function addSite(payload) {
+    const known = payload.account || '';
+    const custom = String(payload.site || '').trim();
+    const label = known || custom;
+    const sites = popupSites();
+    const dup = known
+      ? sites.some(s => s.id === known)
+      : sites.some(s => s.label.toLowerCase() === custom.toLowerCase() || s.id === 'other:' + custom.toLowerCase());
+    if (!label) { say('Type a site or page name.'); return; }
+    if (dup) { say('Already posted to ' + label + '.', known); return; }
+    buttons.forEach(b => { b.disabled = true; });
+    addBtn.disabled = true;
+    try {
+      const r = await api('/api/fb/drafts/posted', { method: 'POST', body: { id: current.id, posted: true, ...payload } });
+      if (r.draft) current = r.draft;
+      applyPosted(r);
+      const shown = (r.added && r.added[0]) || (r.alreadySites && r.alreadySites[0]) || label;
+      say(r.already ? 'Already posted to ' + shown + '.' : 'Marked posted to ' + shown + '.', known || (PAGES.some(p => p.id === shown) ? shown : ''));
+      if (!r.already && payload.site) other.value = '';
+      paint();
+      loadFb().catch(() => {});
+    } catch (e) {
+      say(e.message || 'Could not save.');
+    } finally {
+      buttons.forEach(b => { b.disabled = false; });
+      addBtn.disabled = false;
+    }
+  }
+
   dlg.addEventListener('click', async e => {
+    if (e.target === dlg) { dlg.close(); return; }
+    const acct = e.target.closest('[data-acct]');
+    if (acct && dlg.contains(acct)) { e.preventDefault(); await addSite({ account: acct.dataset.acct }); return; }
+    if (e.target.closest('[data-add]')) { await addSite({ site: other.value.trim() }); return; }
     const b = e.target.closest('[data-do]');
-    if (!b) return;
-    if (b.dataset.do === 'close') dlg.close();
-    if (b.dataset.do === 'unpost') {
-      const r = await api('/api/fb/drafts/posted', { method: 'POST', body: { id: d.id, posted: false } });
-      upsert(r.draft); dlg.close(); toast('Back in Post Drafts');
+    if (!b || !dlg.contains(b)) return;
+    if (b.dataset.do === 'close') dlg.remove();
+    if (b.dataset.do === 'unpost') { confirm.hidden = false; unpostBtn.hidden = true; }
+    if (b.dataset.do === 'unpost-no') { confirm.hidden = true; unpostBtn.hidden = !sitesOf(current).length; }
+    if (b.dataset.do === 'unpost-yes') {
+      b.disabled = true;
+      try {
+        const r = await api('/api/fb/drafts/posted', { method: 'POST', body: { id: current.id, posted: false } });
+        applyPosted(r);
+        loadFb().catch(() => {});
+        dlg.remove();
+        toast('Back in Post Drafts');
+      } catch (err) { toast(err.message); b.disabled = false; }
     }
     if (b.dataset.do === 'delete') {
-      await api('/api/fb/drafts/delete', { method: 'POST', body: { id: d.id } });
-      S.drafts = S.drafts.filter(x => x.id !== d.id);
-      writeLocal(); renderDrafts(); renderPostedBtn(); dlg.close();
+      const r = await api('/api/fb/drafts/delete', { method: 'POST', body: { id: current.id } });
+      S.drafts = S.drafts.filter(x => x.id !== current.id);
+      if (r?.siteMarks) S.siteMarks = r.siteMarks;
+      writeLocal();
+      renderDrafts();
+      renderPostedBtn();
+      renderStories();
+      if (S.sheet) renderSheet();
+      dlg.remove();
     }
   });
+  other.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addBtn.click(); } });
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
+  paint();
   dlg.showModal();
+  (sitesOf(current).length ? dlg.querySelector('[data-do="close"]') : buttons[0])?.focus();
 }
 
 function renderPostedPanel() {
   const panel = qs('#postedPanel');
-  const items = S.drafts.filter(d => d.posted).sort((a, b) => b.posted.at - a.posted.at);
+  if (!panel) return;
+  const items = S.drafts.filter(d => d.posted).sort((a, b) => (b.posted.at || 0) - (a.posted.at || 0));
   if (!items.length) { panel.replaceChildren(h('div', { class: 'empty', style: { gridColumn: '1 / -1' } }, 'Nothing posted yet.')); return; }
   panel.replaceChildren(...items.slice(0, 24).map(d => h('button', { type: 'button', class: 'posted-sq', 'data-fb-act': 'posted-open', 'data-id': d.id },
-    h('b', { class: 'acct-' + d.posted.account }, d.posted.account),
+    badgeRow(sitesOf(d), 'posted-sq-badges') || h('b', {}, 'Posted'),
+    h('b', { class: 'posted-sq-title' }, (d.headline || d.source?.title || 'Posted').slice(0, 110)),
     h('span', {}, new Date(d.posted.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })))));
 }
 
@@ -708,15 +873,12 @@ document.addEventListener('click', async e => {
       else if (act === 'copy') await copyDraft(id, b);
       else if (act === 'save') await saveDraft(id);
       else if (act === 'regen') { const r = await api('/api/fb/drafts/regenerate', { method: 'POST', body: { id } }); upsert(r.draft); }
-      else if (act === 'posted') {
-        const acct = await askAccount();
-        if (!acct) return;
-        const r = await api('/api/fb/drafts/posted', { method: 'POST', body: { id, posted: true, account: acct } });
-        upsert(r.draft); renderPostedBtn(); toast('Marked posted');
-      } else if (act === 'delete') {
-        await api('/api/fb/drafts/delete', { method: 'POST', body: { id } });
+      else if (act === 'posted') openPosted(draftById(id));
+      else if (act === 'delete') {
+        const r = await api('/api/fb/drafts/delete', { method: 'POST', body: { id } });
         S.drafts = S.drafts.filter(d => d.id !== id);
-        writeLocal(); renderDrafts(); renderStories(); toast('Draft deleted');
+        if (r?.siteMarks) S.siteMarks = r.siteMarks;
+        writeLocal(); renderDrafts(); renderPostedBtn(); renderStories(); if (S.sheet) renderSheet(); toast('Draft deleted');
       } else if (act === 'graphic') openMaker(draftById(id));
       else if (act === 'addsrc') {
         const card = b.closest('[data-draft]');
@@ -791,10 +953,16 @@ async function boot() {
       const extra = local.drafts.filter(d => d?.id && !have.has(d.id));
       if (extra.length) data = await api('/api/fb/restore', { method: 'POST', body: { drafts: extra } });
     }
-    S.fb = data; S.stories = data.stories || []; S.drafts = data.drafts || [];
+    S.fb = data; S.stories = data.stories || []; S.drafts = data.drafts || []; S.siteMarks = data.siteMarks || {};
     writeLocal();
     renderStories(); renderDrafts(); renderPostedBtn(); armPoll();
-  } catch (e) { toast('Facebook drafts: ' + e.message); }
+  } catch (e) {
+    if (local?.drafts?.length) {
+      S.drafts = local.drafts; S.siteMarks = local.siteMarks || {};
+      renderDrafts(); renderPostedBtn();
+    }
+    toast('Facebook drafts: ' + e.message);
+  }
   try { await loadSheet(); } catch (e) { toast('X sheet: ' + e.message); }
   setInterval(() => loadSheet().catch(() => {}), 10 * 60e3);
 }
