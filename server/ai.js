@@ -1,7 +1,7 @@
 // AI writing via any OpenAI-compatible Chat Completions API (xAI by default).
 import { cfg, has } from './env.js';
 import { STYLE_FINDINGS, SHORT_EXAMPLES, LONG_EXAMPLES, RULES_SHORT, RULES_LONG, CENSOR } from './style.js';
-import { finishPost } from './fbstyle.js';
+import { finishPost, fbNeedsRewrite } from './fbstyle.js';
 
 export async function chat(messages, opts = {}) {
   // xAI sometimes answers 429 "at capacity" or 503 for a few seconds: wait and try twice more before giving up.
@@ -381,46 +381,99 @@ ${list.map((c, i) => `${i} | ${c.title} | ${c.volume || '—'} | ${c.news || ''}
 }
 
 // ---- American Patriot News long Facebook posts (story voice, not the X house style) ----
-const FB_SYSTEM = `You write long Facebook posts for the American Patriot News page.
-Voice: a storyteller talking to a friend. Informative, animated, conversational, never a wire-service lead, never corporate, never AI-sounding.
+export const FB_SYSTEM = `You write Facebook posts for the American Patriot News page.
+Voice: a storyteller talking to a friend. Compact, animated, conversational. Never a wire-service lead, never a news summary, never corporate, never AI-sounding.
+Tell the story in short paragraphs a phone reader can swipe through. Each paragraph should pull the reader into the next.
 You only use facts from the material. You never invent names, ages, numbers, quotes, or outcomes.
 Reply with JSON only.`;
 
-const FB_EXAMPLES = `EXAMPLE (match the rhythm and paragraph size, never the facts):
-Amazon is planning to leave Zohran Mamdani ran NYC and could cause 5,000 people to LOSE their jobs!
+export const FB_EXAMPLES = `EXAMPLE (match the voice, pacing, and paragraph rhythm, never the facts):
+Zohran Mamdani promised a cheaper New York, and the federal numbers just BLEW UP that pitch
 
-The New York City Council just voted 41 to 8 to pass the Delivery Protection Act, and Mayor Zohran Mamdani has promised to sign it.
+Zohran Mamdani won City Hall on one big promise: he was going to make New York City affordable again. Working families expected some relief.
 
-The bill targets how Amazon gets packages to doors across the city. Companies running last mile delivery sites would need a city license, and Amazon could no longer control the contractor firms that drive its branded vans the way it does now.
+Then the federal numbers came out.
 
-Under the revised plan, Amazon has four choices. It can hire drivers directly, use established carriers, rely on gig workers through its Flex program, or keep its partners only if they truly run on their own, with no Amazon say over routes, hiring, firing, or discipline.
+Bureau of Labor Statistics figures from December 2025 through November 2026 show prices in the New York metro area rose 4.5 percent, compared to 3.7 percent nationwide. That is 21 percent faster than the rest of the country since he took office.
 
-CEO Andy Jassy warned the rules would also bar Amazon from having a say in driver pay or from putting its technology in the vans, while a city agency could suspend operations over rules he called "so vague."
+And the deeper you look, the worse it gets.
 
-Then came the threat New Yorkers were waiting on. Jassy said Amazon will "almost surely" move its delivery operations out of the city if the bill becomes law, and Amazon said it "won't make economic, practical, or safety sense to serve New York City from inside the city any longer."
+Core inflation, which leaves out food and energy, ran 4 percent locally against 2.9 percent nationwide. That is 38 percent faster than the U.S. average.
 
-Amazon says 5,000 workers could lose their jobs and more than 40 small businesses could be hurt, with a possible fee of up to about $5 per order.
+Transportation surged 13.4 percent compared to 7 percent nationally. Shelter climbed 3.8 percent against 3.3 percent, and food rose 3.6 percent against 2.8 percent. Local prices had already been outpacing the nation for years before Mamdani arrived, yet the squeeze keeps rolling on.
+
+So what is the mayor's fix?
+
+On Dec. 8, he pushed a tax hike on millionaires and billionaires to raise more than $8 billion a year for free child care, free buses, and affordable housing. "It's time to tax the rich, cut the costs of working New Yorkers," he said.
+
+That plan still needs Gov. Kathy Hochul's sign-off, and the report covering his full first year drops Jan. 13.
+
+Until then, New Yorkers are still paying more for the cheaper city they were promised.
 
 EXAMPLE:
-Agriculture Secretary Brooke Rollins was BLOCKED from sending Christian holiday emails and vows to fight it all the way to the Supreme Court!
+Amazon is warning that a New York delivery bill could COST 5,000 jobs
 
-Agriculture Secretary Brooke Rollins sent messages to USDA staff for Christmas and Easter, calling Jesus Christ "our Savior" and "our risen Lord."
+New Yorkers still count on those Amazon vans showing up at the door. That daily habit is now sitting under a City Hall fight.
 
-That sparked a lawsuit in May from the National Federation of Federal Employees and several multifaith and nonreligious employees, who accused her of promoting Christianity to workers under her.
+Then the council vote landed.
 
-In November, U.S. District Judge Trina Thompson sided with them, issuing a preliminary injunction that bars Rollins from using her official email to send religious messages. Thompson said the emails likely violated the First Amendment's Establishment Clause, and last week she refused to pause her order during the appeal.
+The Delivery Protection Act passed 41 to 8. Mayor Zohran Mamdani has promised to sign it.
+
+The bill targets how Amazon gets packages across the city. Last mile delivery sites would need a city license, and Amazon could no longer control the contractor firms that drive its branded vans the way it does now.
+
+Under the revised plan, Amazon has four choices. It can hire drivers directly, use established carriers, rely on gig workers through Flex, or keep partners only if those firms truly run on their own.
+
+CEO Andy Jassy warned the rules would also bar Amazon from having a say in driver pay. He said a city agency could suspend operations over rules he called "so vague."
+
+Then came the threat New Yorkers were waiting on.
+
+Jassy said Amazon will "almost surely" move its delivery operations out of the city if the bill becomes law. Amazon said it "won't make economic, practical, or safety sense to serve New York City from inside the city any longer."
+
+Amazon says 5,000 workers could lose their jobs. More than 40 small businesses could be hurt, with a possible fee of up to about $5 per order.
+
+If Mamdani signs, the delivery network New Yorkers use every day could walk out with those jobs.
+
+EXAMPLE:
+Brooke Rollins was BLOCKED from sending Christian holiday emails, and she is taking the fight higher
+
+USDA staff opened official holiday notes that talked about Jesus the way a church bulletin would. Some workers said that crossed a line.
+
+Then the lawsuit came.
+
+In May, the National Federation of Federal Employees and several multifaith and nonreligious employees sued. They accused Rollins of promoting Christianity to workers under her.
+
+She had sent Christmas and Easter messages calling Jesus Christ "our Savior" and "our risen Lord."
+
+Then a federal judge stepped in.
+
+In November, U.S. District Judge Trina Thompson issued a preliminary injunction. It bars Rollins from using her official email to send religious messages.
+
+Thompson said the emails likely violated the First Amendment's Establishment Clause. Last week she refused to pause that order during the appeal.
 
 Rollins says she forced nothing on anyone.
 
 "I'm not forcing anyone to go to church with me. I'm not forcing people to bring their Bibles to work. Like, this is just me thanking God, thanking USDA, thanking America for all of our blessings," Rollins said.
 
-Speaking Tuesday on "The Riley Gaines Show," she pointed to presidents from George Washington to Abraham Lincoln to Barack Obama who invoked God in official remarks.
-
 Now she is not backing down.
 
-"We're on our way for a stay and up to the Supreme Court, and we'll see what happens. But I'm very proud. I would do it again, and we'll continue to," Rollins told Gaines.
+"We're on our way for a stay and up to the Supreme Court, and we'll see what happens. But I'm very proud. I would do it again, and we'll continue to," Rollins said.
 
-She called the fight an honor and said no one was being coerced.`;
+She called the fight an honor, and the next stop is a court that can settle it for good.`;
+
+export const FB_RULES = `Write ONE Facebook post as JSON: {"headline":"...","paragraphs":["..."]}
+Rules:
+- Total length 150 to 300 words, sweet spot 175 to 245, counting the headline.
+- 8 to 12 very short paragraphs after the headline. Each paragraph is 1 or 2 sentences, roughly 8 to 25 words per sentence. Separate paragraphs with blank lines. No walls of text.
+- Line 1 is one original, concrete hook headline. Never copy the source headline. Sentence case: capitalize the first word, proper names, and acronyms only. Never capitalize every word. Use 1 or 2 ALL-CAPS emphasis words where they punch (BLEW, COST, BLOCKED, LOSE). Avoid vague teaser hooks like "HOLD ON!" or "ARE YOU SERIOUS!?".
+- This is a STORY, not a news article. Paragraph 2 is the opening beat. NEVER open with an inverted-pyramid news lead ("On Friday...", "Officials announced...", "The City Council voted...", "Agriculture Secretary X sent..."). Open by setting a scene, a human stake, or an expectation that is about to be flipped.
+- Tell the story in chronological order so each paragraph pulls the reader into the next. Include 2 to 3 short, one-sentence turning-point paragraphs that shift momentum (e.g. "Then the federal numbers came out.", "And the deeper you look, the worse it gets.", "So what is the mayor's fix?", "Then came the twist.", "Now that is over.").
+- Save the sharpest reveal, number, or twist for 60 to 90 percent of the way through.
+- Close on one punchy payoff line or pointed stake, not a dry summary.
+- Direct quotes must be word for word. Paraphrase everything else.
+- NEVER use an em dash or an en dash. Use periods, commas, or parentheses.
+- NO hashtags. NO emojis. NO outlet credit. NO author credit. NO "according to" a website. NO URLs.
+- Censor profanity and these sensitive words with asterisks: fuck -> f*ck, shit -> sh*t, suicide -> su*cide, bitch -> b*tch. Keep the rest of the word and the original capitalization.
+- Use numerals for numbers. Do not invent a fact that is not in the material.`;
 
 function fbMaterial(item, art) {
   const lines = [];
@@ -440,23 +493,35 @@ function fbMaterial(item, art) {
   return lines.join('\n\n').slice(0, 22000);
 }
 
+export function assembleFacebookPrompt(item, art) {
+  return FB_RULES + '\n\n' + FB_EXAMPLES + '\n\nMATERIAL:\n' + fbMaterial(item, art) + '\n\nReturn JSON only.';
+}
+
+function fbRewriteWhy(post, sourceTitle) {
+  const cmp = sourceTitle.split(/\s+/).length > 24 ? sourceTitle.split(/\s+/).slice(0, 16).join(' ') : sourceTitle.split('\n')[0];
+  const overlap = headlineOverlap(post.headline, cmp);
+  const reasons = fbNeedsRewrite(post, sourceTitle);
+  if (overlap >= 6) reasons.push('headline copies the source');
+  if (post.words < 150) reasons.push('Add the missing turns until you are between 175 and 245 words.');
+  if (post.words > 300) reasons.push('Cut to between 175 and 245 words.');
+  if (reasons.includes('news lead opening')) reasons.push('Open paragraph 2 on a scene, a human stake, or an expectation about to flip. Do not start with a news lead.');
+  return { overlap, reasons: [...new Set(reasons)] };
+}
+
+function betterFbPost(next, prev, sourceTitle) {
+  if (!next?.headline || next.words < 40) return prev;
+  if (!prev?.headline) return next;
+  const a = fbRewriteWhy(next, sourceTitle).reasons.length;
+  const b = fbRewriteWhy(prev, sourceTitle).reasons.length;
+  if (a !== b) return a < b ? next : prev;
+  const sweet = n => n >= 175 && n <= 245;
+  if (sweet(next.words) !== sweet(prev.words)) return sweet(next.words) ? next : prev;
+  return next.words >= 120 ? next : prev;
+}
+
 export async function generateFacebookPost(item, art) {
   const sourceTitle = [item.title, art?.tweet].filter(Boolean).join('\n');
-  const rules = `Write ONE Facebook post as JSON: {"headline":"...","paragraphs":["..."]}
-Rules:
-- Total length 150 to 300 words, aim 175 to 245, counting the headline.
-- 8 to 12 short paragraphs after the headline. Each paragraph is 1 or 2 sentences. No walls of text.
-- This is a STORY, not a news article. Open the body on a scene, a person with something at stake, or an expectation you are about to flip. Do not open with an inverted-pyramid news lead ("Officials announced", "According to reports").
-- Tell it in time order. Short turning points. Land the payoff between 60 and 90 percent of the way through. The last paragraph is one sharp kicker line.
-- headline: original hook, related to the story, never a copy of the source headline. Sentence case (capitalize the first word, proper names, and acronyms only). Use 1 or 2 ALL-CAPS emphasis words where they punch (LOSE, BLOCKED, DANGER). Never capitalize every word.
-- Direct quotes must be word for word. Paraphrase everything else.
-- Never use an em dash or an en dash. Use periods, commas, or parentheses.
-- No hashtags. No emojis. No outlet credit. No author credit. No "according to" a website. No URLs.
-- Censor profanity and these sensitive words with an asterisk: fuck -> f*ck, shit -> sh*t, suicide -> su*cide, bitch -> b*tch. Keep the rest of the word and the original capitalization.
-- Use numerals for numbers. Do not invent a fact that is not in the material.
-
-${FB_EXAMPLES}`;
-  const ask = rules + '\n\nMATERIAL:\n' + fbMaterial(item, art) + '\n\nReturn JSON only.';
+  const ask = assembleFacebookPrompt(item, art);
   const once = async extra => {
     const raw = await chat([
       { role: 'system', content: FB_SYSTEM },
@@ -468,17 +533,15 @@ ${FB_EXAMPLES}`;
     return finishPost(headline, paragraphs, sourceTitle);
   };
   let post = await once();
-  const cmp = sourceTitle.split(/\s+/).length > 24 ? sourceTitle.split(/\s+/).slice(0, 16).join(' ') : sourceTitle.split('\n')[0];
-  const overlap = headlineOverlap(post.headline, cmp);
-  if (post.words < 150 || post.words > 300 || overlap >= 6 || post.paragraphs.length < 8) {
-    const why = [
-      post.words < 150 ? `Too short (${post.words} words). Add the missing turns until you are between 175 and 245 words.` : '',
-      post.words > 300 ? `Too long (${post.words} words). Cut to between 175 and 245 words.` : '',
-      overlap >= 6 ? 'The headline still copies the source. Write a new hook.' : '',
-      post.paragraphs.length < 8 ? 'Use 8 to 12 short paragraphs.' : '',
-    ].filter(Boolean).join(' ');
-    const again = await once(`\n\nYour previous draft missed the spec (${why}). Headline was: ${post.headline}\nRewrite the whole post.`);
-    if (again.words >= 120 && again.headline) post = again;
+  let check = fbRewriteWhy(post, sourceTitle);
+  if (check.reasons.length) {
+    const again = await once(`\n\nYour previous draft missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite the whole post as a compact story, not a news summary.`);
+    post = betterFbPost(again, post, sourceTitle);
+    check = fbRewriteWhy(post, sourceTitle);
+    if (check.reasons.length) {
+      const last = await once(`\n\nThe last draft still missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite again. Match the example rhythm: hook headline, scene or stake opening, short turning points, late payoff, one kicker line.`);
+      post = betterFbPost(last, post, sourceTitle);
+    }
   }
   if (!post.headline || post.words < 40) throw new Error('The write-up came back empty. Try Regenerate.');
   return post;

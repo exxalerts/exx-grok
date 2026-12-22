@@ -1,6 +1,7 @@
 // Offline checks for @EXXAlerts prompt assembly and post-processing. No network, no API keys.
 import { STYLE_FINDINGS, SHORT_EXAMPLES, LONG_EXAMPLES, RULES_SHORT, RULES_LONG, CENSOR } from './style.js';
-import { cleanPost, polish, headlineOverlap, headlineNeedsWork, factsSurvive, assemblePostPrompt } from './ai.js';
+import { cleanPost, polish, headlineOverlap, headlineNeedsWork, factsSurvive, assemblePostPrompt, assembleFacebookPrompt, FB_SYSTEM, FB_EXAMPLES, FB_RULES } from './ai.js';
+import { finishPost, opensAsNewsLead, fbNeedsRewrite } from './fbstyle.js';
 
 const fails = [];
 const ok = (cond, msg) => { if (!cond) fails.push(msg); };
@@ -106,6 +107,44 @@ for (const ex of SHORT_EXAMPLES) {
 
 const murder = cleanPost('ALERT: Man charged with murder after victim was killed.', 'short');
 ok(/\bmurder\b/.test(murder) && /\bkilled\b/.test(murder), 'murder and killed stay uncensored');
+
+ok(FB_SYSTEM.includes('storyteller'), 'FB system prompt keeps the storyteller voice');
+ok(FB_RULES.includes('175 to 245'), 'FB rules keep the 175-245 sweet spot');
+ok(FB_RULES.includes('NEVER open with an inverted-pyramid news lead'), 'FB rules ban news-lead openings');
+ok(FB_RULES.includes('turning-point'), 'FB rules ask for turning-point paragraphs');
+ok(FB_EXAMPLES.includes('Then the federal numbers came out.'), 'FB examples include the compact story reference');
+ok(FB_EXAMPLES.includes('Until then, New Yorkers are still paying more'), 'FB examples keep the reference kicker');
+ok(!FB_EXAMPLES.includes('The New York City Council just voted 41 to 8'), 'FB examples no longer open on the old council-vote news lead');
+ok(!FB_EXAMPLES.includes('Agriculture Secretary Brooke Rollins sent messages'), 'FB examples no longer open on the old Rollins news lead');
+ok(opensAsNewsLead('The New York City Council just voted 41 to 8 to pass the Delivery Protection Act.'), 'old Amazon example opening is a news lead');
+
+const fbItem = {
+  src: 'Example Desk',
+  title: 'NYC inflation outpaces nation under Mamdani',
+  summary: 'Metro prices rose faster than the U.S. average.',
+  kind: 'news',
+};
+const fbArt = {
+  description: 'A federal inflation report covered New York prices.',
+  paragraphs: ['Bureau of Labor Statistics figures showed New York metro prices rose faster than the national rate.'],
+};
+const fbPrompt = assembleFacebookPrompt(fbItem, fbArt);
+ok(fbPrompt.includes(FB_RULES), 'FB prompt includes FB_RULES');
+ok(fbPrompt.includes('Then the federal numbers came out.'), 'FB prompt includes the story example');
+ok(fbPrompt.includes('MATERIAL:'), 'FB prompt includes MATERIAL');
+ok(fbPrompt.includes('NYC inflation outpaces nation under Mamdani'), 'FB prompt includes the source title');
+ok(fbPrompt.includes('Return JSON only.'), 'FB prompt asks for JSON');
+ok(!fbPrompt.includes('The New York City Council just voted 41 to 8'), 'FB prompt does not include the old news-lead example');
+
+const shaped = finishPost(
+  'Zohran Mamdani promised a cheaper New York, and the federal numbers just BLEW UP that pitch',
+  FB_EXAMPLES.split('EXAMPLE (match the voice, pacing, and paragraph rhythm, never the facts):\n')[1].split('\n\nEXAMPLE:')[0].trim().split('\n\n').slice(1),
+  fbItem.title
+);
+ok(shaped.paragraphs.length >= 8 && shaped.paragraphs.length <= 12, 'reference FB example stays within 8-12 paragraphs');
+ok(shaped.words >= 150 && shaped.words <= 300, 'reference FB example stays within 150-300 words');
+ok(!fbNeedsRewrite(shaped, fbItem.title).length, 'reference FB example passes the rewrite checks');
+ok(!opensAsNewsLead(shaped.paragraphs[0]), 'reference FB example does not open as a news lead');
 
 if (fails.length) {
   console.error(fails.join('\n'));
