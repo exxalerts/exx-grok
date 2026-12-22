@@ -8,6 +8,8 @@ ok(isJunkImageUrl('https://cdn.example.com/logo.png'), 'logo urls are junk');
 ok(isJunkImageUrl('https://cdn.example.com/author-headshot.jpg'), 'author headshots are junk');
 ok(isJunkImageUrl('https://cdn.example.com/related-thumb.jpg'), 'related thumbnails are junk');
 ok(!isJunkImageUrl('https://cdn.example.com/news/mamdani-city-hall.jpg'), 'story photos are kept');
+ok(isJunkImageUrl('https://s.abcnews.com/images/US/abc_news_default_2000x2000_update_4x3t_384.jpg'), 'ABC default placeholders are junk');
+ok(!isJunkImageUrl('https://ewscripps.brightspotcdn.com/dims4/default/1c86b52/resize/1200x630/quality/90/story.jpg'), 'CDN default transform paths stay usable');
 
 const html = `
 <html><head>
@@ -57,6 +59,13 @@ const cdn = collectStoryImages(cdnHtml, 'https://news.example.com/story', 'https
 ok(cdn.filter(u => /story-lead/.test(u)).length === 1, 'CDN size variants of the lead collapse to one photo');
 ok(!cdn.some(u => /260x130|related-card/.test(u)), 'small transformed related cards are dropped');
 ok(cdn.includes('https://cdn.example.com/inline-scene.jpg'), 'a distinct inline story photo is kept');
+
+const placeholderOnly = collectStoryImages(
+  '<meta property="og:image" content="https://s.abcnews.com/images/US/abc_news_default_2000x2000_update_16x9_992.jpg">',
+  'https://abcnews.com/story',
+  'https://s.abcnews.com/images/US/abc_news_default_2000x2000_update_4x3t_384.jpg'
+);
+ok(placeholderOnly.length === 0, 'placeholder-only stories attach no photos');
 
 if (fails.length) {
   console.error(fails.join('\n'));

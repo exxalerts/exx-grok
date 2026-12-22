@@ -484,6 +484,7 @@ export function isJunkImageUrl(u) {
   const s = String(u || '');
   if (!s) return true;
   if (/\.svg(\?|$)/i.test(s) || /\.gif(\?|$)/i.test(s)) return true;
+  if (/abc_news_default|news_default_\d|default_\d{3,4}x\d{3,4}/i.test(s)) return true;
   return JUNK_IMG.test(s);
 }
 
