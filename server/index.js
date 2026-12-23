@@ -501,17 +501,18 @@ async function route(req, res) {
     if (p === '/api/fb/drafts/posted' && req.method === 'POST') {
       const b = await readJson(req);
       try {
-        const draft = FB.setPosted(b.id, b);
+        const result = FB.setPosted(b.id, b);
+        const draft = result.draft;
         const title = draft.source?.title || draft.headline || '';
         const ids = [...new Set([draft.storyId, draft.source?.url].filter(Boolean))];
         try {
-          if (b.posted === false && !b.account) {
+          if (b.posted === false && !b.account && !b.site) {
             for (const id of ids) await Marks.set(id, false, title);
           } else if (b.account) {
             for (const id of ids) await Marks.set(id, b.posted !== false, title, b.account);
           }
         } catch { /* draft mark still saved */ }
-        return json(res, 200, { draft });
+        return json(res, 200, result);
       } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/restore' && req.method === 'POST') {
