@@ -385,6 +385,7 @@ export const FB_SYSTEM = `You write Facebook posts for the American Patriot News
 Voice: a storyteller talking to a friend. Compact, animated, conversational. Never a wire-service lead, never a news summary, never corporate, never AI-sounding.
 Tell the story in short paragraphs a phone reader can swipe through. Each paragraph should pull the reader into the next.
 You only use facts from the material. You never invent names, ages, numbers, quotes, or outcomes.
+Always censor cuss words, sexual words, and sensitive words with asterisks in the headline and every paragraph, including inside direct quotes. Keep the rest of each word and the original capitalization: s*x, s*xual, s*xually, s*xuality, s*xes, sh*t, sh*tty, bullsh*t, f*ck, f*cking, f*cked, f*cker, motherf*cker, r*pe, r*ped, r*ping, r*pist, r*pists, b*tch, b*tches, b*tching, b*tchy, p*rn, p*rno, p*rnography, p*rnographic, su*cide, su*cidal, a*shole, d*ck, p*ssy, c*nt, wh*re, sl*t, pr*stitute, pr*stitution, ped*phile, mol*st, mol*sted, mol*station, and similar words of that kind.
 Reply with JSON only.`;
 
 export const FB_EXAMPLES = `EXAMPLE (match the voice, pacing, and paragraph rhythm, never the facts):
@@ -469,10 +470,10 @@ Rules:
 - Tell the story in chronological order so each paragraph pulls the reader into the next. Include 2 to 3 short, one-sentence turning-point paragraphs that shift momentum (e.g. "Then the federal numbers came out.", "And the deeper you look, the worse it gets.", "So what is the mayor's fix?", "Then came the twist.", "Now that is over.").
 - Save the sharpest reveal, number, or twist for 60 to 90 percent of the way through.
 - Close on one punchy payoff line or pointed stake, not a dry summary.
-- Direct quotes must be word for word. Paraphrase everything else.
+- Direct quotes must be word for word, except cuss, sexual, and sensitive words inside those quotes still get asterisks.
 - NEVER use an em dash or an en dash. Use periods, commas, or parentheses.
 - NO hashtags. NO emojis. NO outlet credit. NO author credit. NO "according to" a website. NO URLs.
-- Censor profanity and these sensitive words with asterisks: fuck -> f*ck, shit -> sh*t, suicide -> su*cide, bitch -> b*tch. Keep the rest of the word and the original capitalization.
+- Always censor cuss words, sexual words, and sensitive words with asterisks in the headline and the body, including inside direct quotes. Keep the rest of each word and the original capitalization. Examples: sex -> s*x, sexual -> s*xual, sexually -> s*xually, sexuality -> s*xuality, sexes -> s*xes, shit -> sh*t, shitty -> sh*tty, bullshit -> bullsh*t, fuck -> f*ck, fucking -> f*cking, fucked -> f*cked, fucker -> f*cker, motherfucker -> motherf*cker, rape -> r*pe, raped -> r*ped, raping -> r*ping, rapist -> r*pist, rapists -> r*pists, bitch -> b*tch, bitches -> b*tches, bitching -> b*tching, bitchy -> b*tchy, porn -> p*rn, porno -> p*rno, pornography -> p*rnography, pornographic -> p*rnographic, suicide -> su*cide, suicidal -> su*cidal, asshole -> a*shole, dick -> d*ck, pussy -> p*ssy, cunt -> c*nt, whore -> wh*re, slut -> sl*t, prostitute -> pr*stitute, prostitution -> pr*stitution, pedophile -> ped*phile, molest -> mol*st, molested -> mol*sted, molestation -> mol*station. Do the same for similar words and every variation. Never leave those words uncensored.
 - Use numerals for numbers. Do not invent a fact that is not in the material.`;
 
 function fbMaterial(item, art) {
