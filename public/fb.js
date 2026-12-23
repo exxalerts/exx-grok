@@ -202,13 +202,27 @@ function draftCard(d) {
   return el;
 }
 
+function photoDelBtn(d, im) {
+  return h('button', {
+    type: 'button',
+    class: 'photo-x',
+    'data-fb-act': 'delphoto',
+    'data-id': d.id,
+    'data-img': im.id,
+    'aria-label': 'Delete photo',
+    title: 'Delete photo',
+  }, '×');
+}
+
 function photoRow(d) {
   const row = h('div', { class: 'thumb-row' });
   for (const im of d.images || []) {
     const on = (d.picked || []).includes(im.id);
-    const b = h('button', { type: 'button', class: on ? 'on' : '', 'data-fb-act': 'pick', 'data-id': d.id, 'data-img': im.id }, h('img', { src: imgSrc(im.url), alt: '' }));
-    b.querySelector('img').addEventListener('error', () => b.remove());
-    row.append(b);
+    const tile = h('div', { class: 'thumb-tile' },
+      h('button', { type: 'button', class: on ? 'thumb-pick on' : 'thumb-pick', 'data-fb-act': 'pick', 'data-id': d.id, 'data-img': im.id }, h('img', { src: imgSrc(im.url), alt: '' })),
+      photoDelBtn(d, im));
+    tile.querySelector('img').addEventListener('error', () => tile.remove());
+    row.append(tile);
   }
   const file = h('input', { type: 'file', accept: 'image/*', 'data-field': 'file', 'aria-label': 'Attach a photo' });
   row.append(file);
@@ -238,9 +252,10 @@ function renderDrafts() {
   for (const d of active) {
     const el = grid.querySelector(`[data-draft="${CSS.escape(d.id)}"]`);
     const focused = el && el.contains(document.activeElement);
+    const typing = focused && /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '');
     const media = draftMediaKey(d);
     if (!el) grid.append(draftCard(d));
-    else if ((el.dataset.status !== d.status || el.dataset.media !== media) && !focused) el.replaceWith(draftCard(d));
+    else if ((el.dataset.status !== d.status || el.dataset.media !== media) && !typing) el.replaceWith(draftCard(d));
     else if (!focused && el.dataset.status === 'ready' && d.status === 'ready') {
       const agoEl = el.querySelector('.draft-ago');
       if (agoEl) agoEl.textContent = ago(d.created);
@@ -556,6 +571,8 @@ function ensureGraphicUi() {
     dlg.querySelector('#hqMakerPhotos').addEventListener('click', async e => {
       const btn = e.target.closest('[data-del-img]');
       if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
       try { await deleteDraftPhoto(btn.dataset.id, btn.dataset.delImg); }
       catch (err) { toast(err.message || 'Could not delete photo'); }
     });
@@ -616,21 +633,59 @@ function renderMakerPhotos() {
   box.hidden = !photos.length;
   box.replaceChildren(...photos.map(im => h('div', { class: 'hq-maker-photo' },
     h('img', { src: imgSrc(im.url), alt: '' }),
-    h('button', { type: 'button', class: 'btn hq-photo-del', 'data-del-img': im.id, 'data-id': d.id }, 'Delete'))));
+    h('button', {
+      type: 'button',
+      class: 'photo-x',
+      'data-del-img': im.id,
+      'data-id': d.id,
+      'aria-label': 'Delete photo',
+      title: 'Delete photo',
+    }, '×'))));
+}
+function dropDraftPhotoLocal(d, imageId) {
+  const img = (d.images || []).find(i => i.id === imageId);
+  d.images = (d.images || []).filter(i => i.id !== imageId);
+  d.picked = (d.picked || []).filter(x => x !== imageId);
+  if (img) {
+    d.removedImages = [...new Set([...(d.removedImages || []), img.url].filter(Boolean))].slice(-24);
+    if (d.graphic?.photos) d.graphic.photos = d.graphic.photos.filter(p => p.url !== img.url);
+  }
+  return img;
+}
+function refreshMakerAfterPhotoDelete(draftId) {
+  if (gm.draftId !== draftId) return;
+  const d = draftById(draftId);
+  gm.photos = pickedPhotoUrls(d);
+  renderMakerPhotos();
+  if (gm.ready) postToMaker();
+  enhanceMakerDeletes();
 }
 async function deleteDraftPhoto(draftId, imageId) {
   const d = draftById(draftId);
   if (!d) return;
-  const img = (d.images || []).find(i => i.id === imageId);
-  const r = await api('/api/fb/drafts/image-delete', { method: 'POST', body: { id: draftId, imageId } });
-  upsert(r.draft);
-  if (gm.draftId === draftId) {
-    gm.photos = pickedPhotoUrls(r.draft);
-    renderMakerPhotos();
-    if (gm.ready) postToMaker();
-    enhanceMakerDeletes();
+  const snapshot = {
+    images: [...(d.images || [])],
+    picked: [...(d.picked || [])],
+    removedImages: [...(d.removedImages || [])],
+    graphic: d.graphic ? { ...d.graphic, photos: [...(d.graphic.photos || [])] } : d.graphic,
+  };
+  const img = dropDraftPhotoLocal(d, imageId);
+  if (document.activeElement?.classList?.contains('photo-x')) document.activeElement.blur();
+  writeLocal();
+  renderDrafts();
+  refreshMakerAfterPhotoDelete(draftId);
+  try {
+    const r = await api('/api/fb/drafts/image-delete', { method: 'POST', body: { id: draftId, imageId } });
+    upsert(r.draft);
+    refreshMakerAfterPhotoDelete(draftId);
+    toast(img ? 'Photo deleted' : 'Photo removed');
+  } catch (err) {
+    Object.assign(d, snapshot);
+    writeLocal();
+    renderDrafts();
+    refreshMakerAfterPhotoDelete(draftId);
+    throw err;
   }
-  toast(img ? 'Photo deleted' : 'Photo removed');
 }
 let enhancingDeletes = false;
 function enhanceMakerDeletes() {
@@ -788,6 +843,10 @@ document.addEventListener('click', async e => {
         if (!d.graphic?.custom) d.graphic = null;
         b.classList.toggle('on');
         api('/api/fb/drafts/save', { method: 'POST', body: { id, picked: d.picked } }).catch(() => {});
+      } else if (act === 'delphoto') {
+        e.preventDefault();
+        e.stopPropagation();
+        await deleteDraftPhoto(id, b.dataset.img);
       } else if (act === 'posted-open') openPosted(draftById(id));
     } catch (err) { toast(err.message || 'Something went wrong'); }
     return;
