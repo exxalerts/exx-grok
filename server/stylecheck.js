@@ -1,7 +1,7 @@
 // Offline checks for @EXXAlerts prompt assembly and post-processing. No network, no API keys.
 import { STYLE_FINDINGS, SHORT_EXAMPLES, LONG_EXAMPLES, RULES_SHORT, RULES_LONG, CENSOR } from './style.js';
 import { cleanPost, polish, headlineOverlap, headlineNeedsWork, factsSurvive, assemblePostPrompt, assembleFacebookPrompt, FB_SYSTEM, FB_EXAMPLES, FB_RULES } from './ai.js';
-import { finishPost, opensAsNewsLead, fbNeedsRewrite } from './fbstyle.js';
+import { finishPost, opensAsNewsLead, fbNeedsRewrite, censorText } from './fbstyle.js';
 
 const fails = [];
 const ok = (cond, msg) => { if (!cond) fails.push(msg); };
@@ -109,9 +109,13 @@ const murder = cleanPost('ALERT: Man charged with murder after victim was killed
 ok(/\bmurder\b/.test(murder) && /\bkilled\b/.test(murder), 'murder and killed stay uncensored');
 
 ok(FB_SYSTEM.includes('storyteller'), 'FB system prompt keeps the storyteller voice');
+ok(FB_SYSTEM.includes('including inside direct quotes'), 'FB system prompt censors inside quotes');
+ok(FB_SYSTEM.includes('s*xual') && FB_SYSTEM.includes('r*pe') && FB_SYSTEM.includes('su*cide'), 'FB system prompt lists asterisk examples');
 ok(FB_RULES.includes('175 to 245'), 'FB rules keep the 175-245 sweet spot');
 ok(FB_RULES.includes('NEVER open with an inverted-pyramid news lead'), 'FB rules ban news-lead openings');
 ok(FB_RULES.includes('turning-point'), 'FB rules ask for turning-point paragraphs');
+ok(FB_RULES.includes('including inside direct quotes'), 'FB rules censor inside quotes');
+ok(FB_RULES.includes('s*xual') && FB_RULES.includes('motherf*cker') && FB_RULES.includes('ped*phile'), 'FB rules list censor examples');
 ok(FB_EXAMPLES.includes('Then the federal numbers came out.'), 'FB examples include the compact story reference');
 ok(FB_EXAMPLES.includes('Until then, New Yorkers are still paying more'), 'FB examples keep the reference kicker');
 ok(!FB_EXAMPLES.includes('The New York City Council just voted 41 to 8'), 'FB examples no longer open on the old council-vote news lead');
@@ -145,6 +149,48 @@ ok(shaped.paragraphs.length >= 8 && shaped.paragraphs.length <= 12, 'reference F
 ok(shaped.words >= 150 && shaped.words <= 300, 'reference FB example stays within 150-300 words');
 ok(!fbNeedsRewrite(shaped, fbItem.title).length, 'reference FB example passes the rewrite checks');
 ok(!opensAsNewsLead(shaped.paragraphs[0]), 'reference FB example does not open as a news lead');
+
+const censorCases = [
+  ['sexual', 's*xual'], ['Sexual', 'S*xual'], ['SEXUAL', 'S*XUAL'],
+  ['sexually', 's*xually'], ['sexuality', 's*xuality'], ['sexes', 's*xes'], ['sex', 's*x'],
+  ['shit', 'sh*t'], ['shitty', 'sh*tty'], ['bullshit', 'bullsh*t'],
+  ['fuck', 'f*ck'], ['fucking', 'f*cking'], ['fucked', 'f*cked'], ['fucker', 'f*cker'], ['motherfucker', 'motherf*cker'],
+  ['rape', 'r*pe'], ['Rape', 'R*pe'], ['raped', 'r*ped'], ['raping', 'r*ping'], ['rapist', 'r*pist'], ['rapists', 'r*pists'],
+  ['bitch', 'b*tch'], ['bitches', 'b*tches'], ['bitching', 'b*tching'], ['bitchy', 'b*tchy'],
+  ['porn', 'p*rn'], ['porno', 'p*rno'], ['pornography', 'p*rnography'], ['pornographic', 'p*rnographic'],
+  ['suicide', 'su*cide'], ['suicidal', 'su*cidal'],
+  ['asshole', 'a*shole'], ['dick', 'd*ck'], ['pussy', 'p*ssy'], ['cunt', 'c*nt'],
+  ['whore', 'wh*re'], ['slut', 'sl*t'], ['prostitute', 'pr*stitute'], ['prostitution', 'pr*stitution'],
+  ['pedophile', 'ped*phile'], ['molest', 'mol*st'], ['molested', 'mol*sted'], ['molestation', 'mol*station'],
+];
+for (const [raw, want] of censorCases) eq(censorText(raw), want, 'censor ' + raw);
+
+eq(censorText('He said, "This sexual assault was rape."'), 'He said, "This s*xual assault was r*pe."', 'censor quotes, keep assault');
+eq(
+  censorText('scrape grape drape trapeze therapist assault class Sussex Essex sexton sextant shift Dickinson cocktail peacock retardant'),
+  'scrape grape drape trapeze therapist assault class Sussex Essex sexton sextant shift Dickinson cocktail peacock retardant',
+  'no false positives'
+);
+
+const censoredPost = finishPost(
+  'Florida man charged after sexual videos and a rape claim',
+  [
+    'Neighbors still talk about the quiet house on the corner.',
+    'Then the warrant came.',
+    'Investigators said the files showed sexual abuse.',
+    'And the deeper they looked, the worse it got.',
+    'A witness told police, "He raped her and called it sex."',
+    'The suspect called the case bullshit.',
+    'Prosecutors added a molestation count.',
+    'The therapist who treated the victim testified.',
+    'Now the case is headed to trial.',
+  ],
+  'Florida man charged'
+);
+ok(censoredPost.headline.includes('s*xual') && censoredPost.headline.includes('r*pe'), 'FB headline is censored');
+ok(censoredPost.body.includes('s*xual') && censoredPost.body.includes('r*ped') && censoredPost.body.includes('s*x'), 'FB body and quotes are censored');
+ok(censoredPost.body.includes('bullsh*t') && censoredPost.body.includes('mol*station'), 'FB body censors compounds and molestation');
+ok(censoredPost.body.includes('therapist') && !/sexual|rape|bullshit|molestation/i.test(censoredPost.full), 'FB post keeps therapist and drops raw sensitive words');
 
 if (fails.length) {
   console.error(fails.join('\n'));

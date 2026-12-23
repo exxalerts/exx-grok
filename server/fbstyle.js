@@ -13,13 +13,69 @@ export function countWords(s) {
   return t ? t.split(/\s+/).filter(Boolean).length : 0;
 }
 
-// Asterisk style, capitalization preserved. Lookalikes (class, shift, pass) are left alone.
+// Asterisk one letter, keeping the original character's neighbors and the rest of the match.
+function starAt(word, idx) {
+  if (idx < 0 || idx >= word.length) return word;
+  return word.slice(0, idx) + '*' + word.slice(idx + 1);
+}
+
+function starNeedle(word, needle, offset) {
+  const i = word.toLowerCase().indexOf(needle);
+  return i < 0 ? word : starAt(word, i + offset);
+}
+
+// Whole-word / stem rules. Longer or more specific patterns run first.
+// Lookalikes such as scrape, grape, therapist, class, Sussex, sexton stay untouched.
+const CENSOR_RULES = [
+  [/\b\w*fuck\w*/gi, m => starNeedle(m, 'fuck', 1)],
+  [/\b\w*shit\w*/gi, m => starNeedle(m, 'shit', 2)],
+  [/\bsuicid\w*/gi, m => starAt(m, 2)],
+  [/\bbitch\w*/gi, m => starAt(m, 1)],
+  [/\bsexual\w*/gi, m => starAt(m, 1)],
+  [/\bsext(?:ing|ed|s)?\b/gi, m => starAt(m, 1)],
+  [/\bsexy\b/gi, m => starAt(m, 1)],
+  [/\bsexes\b/gi, m => starAt(m, 1)],
+  [/\bsex\b/gi, m => starAt(m, 1)],
+  [/\brapist\w*/gi, m => starAt(m, 1)],
+  [/\brap(?:e|ed|es|ing)\b/gi, m => starAt(m, 1)],
+  [/\bporn\w*/gi, m => starAt(m, 1)],
+  [/\bassholes?\b/gi, m => starAt(m, 1)],
+  [/\bdick(?:s|heads?)?\b/gi, m => starAt(m, 1)],
+  [/\bpuss(?:y|ies)\b/gi, m => starAt(m, 1)],
+  [/\bcunts?\b/gi, m => starAt(m, 1)],
+  [/\bwhor(?:e|es|ed|ing)\b/gi, m => starAt(m, 2)],
+  [/\bslut\w*/gi, m => starAt(m, 2)],
+  [/\bprostitut\w*/gi, m => starAt(m, 2)],
+  [/\bpaedophil\w*/gi, m => starAt(m, 4)],
+  [/\bpedophil\w*/gi, m => starAt(m, 3)],
+  [/\bmolest\w*/gi, m => starAt(m, 3)],
+  [/\bbastards?\b/gi, m => starAt(m, 1)],
+  [/\bgoddamn(?:ed|it)?\b/gi, m => starAt(m, 4)],
+  [/\bpiss(?:es|ed|ing)?\b/gi, m => starAt(m, 1)],
+  [/\bcocks?\b/gi, m => starAt(m, 1)],
+  [/\btits\b/gi, m => starAt(m, 1)],
+  [/\btitt(?:y|ies)\b/gi, m => starAt(m, 1)],
+  [/\bfaggots?\b/gi, m => starAt(m, 1)],
+  [/\bniggers?\b/gi, m => starAt(m, 1)],
+  [/\bniggas?\b/gi, m => starAt(m, 1)],
+  [/\bretard(?:ed|s)?\b/gi, m => starAt(m, 3)],
+  [/\bincest\w*/gi, m => starAt(m, 3)],
+  [/\borgasm\w*/gi, m => starAt(m, 3)],
+  [/\bmasturbat\w*/gi, m => starAt(m, 4)],
+  [/\bpenis(?:es)?\b/gi, m => starAt(m, 1)],
+  [/\bvagina\w*/gi, m => starAt(m, 3)],
+  [/\bblowjobs?\b/gi, m => starAt(m, 2)],
+  [/\bsemen\b/gi, m => starAt(m, 1)],
+  [/\bhorny\b/gi, m => starAt(m, 1)],
+  [/\bsodom(?:y|ize|ized|izing|ite|ites)?\b/gi, m => starAt(m, 1)],
+  [/\bintercourse\b/gi, m => starAt(m, 5)],
+];
+
+// Asterisk style, capitalization preserved. Applied inside quotes too.
 export function censorText(s) {
-  return String(s || '')
-    .replace(/\bfuck/gi, m => m[0] + '*' + m.slice(2))
-    .replace(/\bshit/gi, m => m.slice(0, 2) + '*' + m.slice(3))
-    .replace(/\bsuicides?\b/gi, m => m.slice(0, 2) + '*' + m.slice(3))
-    .replace(/\bbitch/gi, m => m[0] + '*' + m.slice(2));
+  let t = String(s || '');
+  for (const [re, star] of CENSOR_RULES) t = t.replace(re, star);
+  return t;
 }
 
 export function stripBanned(s) {
@@ -163,6 +219,14 @@ if (process.argv.includes('--check')) {
   eq(censorText('Fuck this shit and suicide, bitch'), 'F*ck this sh*t and su*cide, b*tch', 'censor');
   eq(censorText('fucking shitty suicides bitches'), 'f*cking sh*tty su*cides b*tches', 'censor suffixes');
   eq(censorText('The class passed a shift.'), 'The class passed a shift.', 'lookalikes');
+  eq(censorText('sexual sexually sexuality sexes sex'), 's*xual s*xually s*xuality s*xes s*x', 'sex family');
+  eq(censorText('Sexual SEXUAL sexual Rape RAPE rape'), 'S*xual S*XUAL s*xual R*pe R*PE r*pe', 'censor casing');
+  eq(censorText('raped raping rapist rapists'), 'r*ped r*ping r*pist r*pists', 'rape family');
+  eq(censorText('fucked fucker motherfucker bullshit'), 'f*cked f*cker motherf*cker bullsh*t', 'fuck shit compounds');
+  eq(censorText('bitching bitchy porno pornography pornographic suicidal'), 'b*tching b*tchy p*rno p*rnography p*rnographic su*cidal', 'more families');
+  eq(censorText('asshole dick pussy cunt whore slut prostitute prostitution pedophile molest molested molestation'), 'a*shole d*ck p*ssy c*nt wh*re sl*t pr*stitute pr*stitution ped*phile mol*st mol*sted mol*station', 'listed sensitive');
+  eq(censorText('He said, "That sexual rape was bullshit."'), 'He said, "That s*xual r*pe was bullsh*t."', 'censor inside quotes');
+  eq(censorText('scrape grape drape trapeze therapist assault class Sussex Essex sexton sextant'), 'scrape grape drape trapeze therapist assault class Sussex Essex sexton sextant', 'innocent lookalikes');
   if (stripBanned('A win — then a loss – today').includes('—') || stripBanned('A win — then a loss – today').includes('–')) fails.push('emdash');
   if (/#News|https?:/.test(stripBanned('Hello #News https://x.com/a'))) fails.push('hash url');
   const titled = sentenceStyleHeadline('Amazon Is Leaving NYC Because Of Zohran Mamdani', 'Zohran Mamdani');
