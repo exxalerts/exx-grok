@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { has } from './env.js';
-import { get, parseRss, articleMeta, findCoverage, textChars } from './feeds.js';
+import { get, parseRss, articleMeta, findCoverage, textChars, isJunkImageUrl, filterStoryPhotos } from './feeds.js';
 import * as AI from './ai.js';
 import { cleanUserText, countWords } from './fbstyle.js';
 import { kvGet, kvSet } from './marks.js';
@@ -323,6 +323,7 @@ function newDraft(story, origin) {
     sources: story.url ? [{ url: story.url, title: story.title || story.url, src: story.src || hostOf(story.url), added: Date.now() }] : [],
     images: [],
     picked: [],
+    removedImages: [],
     notes: story.notes || '',
     extra: '',
     graphic: null,
@@ -332,20 +333,35 @@ function newDraft(story, origin) {
   };
 }
 
+const STORY_PHOTO_CAP = 4;
+function uploadedImages(draft) {
+  return (draft.images || []).filter(i => i?.url && (String(i.url).startsWith('data:image/') || String(i.id || '').startsWith('up')));
+}
 function applyImages(draft, art) {
+  const removed = new Set((draft.removedImages || []).map(String));
   const urls = [];
-  const push = u => { if (u && /^https?:/i.test(u) && !urls.includes(u)) urls.push(u); };
-  push(draft.source.image);
-  for (const u of draft.source.images || []) push(u);
-  push(art?.image);
-  for (const u of art?.images || []) push(u);
-  draft.images = urls.slice(0, 8).map((url, i) => ({ id: 'img' + i, url }));
-  draft.picked = draft.images.slice(0, 4).map(i => i.id);
+  const push = u => {
+    if (!u || urls.length >= STORY_PHOTO_CAP) return;
+    if (String(u).startsWith('data:image/')) return;
+    if (!/^https?:/i.test(u) || isJunkImageUrl(u) || removed.has(u) || urls.includes(u)) return;
+    urls.push(u);
+  };
+  const candidates = [draft.source.image, art?.image, ...(art?.images || []), ...(draft.source.images || [])];
+  for (const u of filterStoryPhotos(candidates, draft.source.image || art?.image || '')) push(u);
+  const story = urls.map((url, i) => ({ id: 'img' + i, url }));
+  const uploaded = uploadedImages(draft).filter(i => !removed.has(i.url));
+  draft.images = [...story, ...uploaded].slice(0, 8);
+  const keep = new Set(draft.images.map(i => i.id));
+  const prevPicked = (draft.picked || []).filter(id => keep.has(id));
+  draft.picked = (prevPicked.length ? prevPicked : draft.images.slice(0, 4).map(i => i.id)).slice(0, 4);
   if (!draft.graphic?.custom && draft.images.length) {
     draft.graphic = {
       layout: 'auto', autoFit: true, headlineSize: 105, watermark: true, custom: false, active: 0,
-      photos: draft.images.slice(0, 4).map(i => ({ url: i.url, zoom: 100, panX: 0, panY: 0 })),
+      photos: draft.images.filter(i => draft.picked.includes(i.id)).slice(0, 4).map(i => ({ url: i.url, zoom: 100, panX: 0, panY: 0 })),
     };
+  } else if (draft.graphic?.photos) {
+    const have = new Set(draft.images.map(i => i.url));
+    draft.graphic.photos = draft.graphic.photos.filter(p => have.has(p.url));
   }
 }
 
@@ -473,7 +489,7 @@ export function createFromNews(item = {}) {
     src: String(item.src || '').slice(0, 80),
     summary: String(item.summary || item.title || '').slice(0, 800),
     image: String(item.image || '').slice(0, 800),
-    images: Array.isArray(item.images) ? item.images.filter(u => typeof u === 'string').slice(0, 8) : [],
+    images: Array.isArray(item.images) ? item.images.filter(u => typeof u === 'string' && !isJunkImageUrl(u)).slice(0, 4) : [],
     ts: Number(item.ts) || Date.now(),
     kind: item.kind === 'x' || String(item.src || '').startsWith('@') ? 'x' : (item.kind === 'trend' ? 'trend' : 'news'),
   };
@@ -535,6 +551,7 @@ function packGraphic(g) {
     custom: !!g.custom,
     active: Math.max(0, Number(g.active) || 0),
     thumb: String(g.thumb || '').startsWith('data:image/') ? String(g.thumb).slice(0, 80000) : '',
+    preview: String(g.preview || '').startsWith('data:image/') ? String(g.preview).slice(0, 900000) : '',
     photos: (Array.isArray(g.photos) ? g.photos : []).slice(0, 4).map(p => ({
       url: String(p?.url || '').slice(0, 500000),
       zoom: zoom(p?.zoom),
@@ -607,6 +624,20 @@ export function addImage(id, dataUrl) {
   const img = { id: 'up' + Date.now().toString(36), url };
   d.images.push(img);
   d.picked = [...(d.picked || []), img.id].slice(0, 4);
+  d.updated = Date.now();
+  save();
+  return publicDraft(d);
+}
+
+export function removeImage(id, imageId) {
+  const d = must(id);
+  const img = (d.images || []).find(i => i.id === imageId);
+  if (!img) throw bad('Photo not found', 404);
+  d.images = d.images.filter(i => i.id !== imageId);
+  d.picked = (d.picked || []).filter(x => x !== imageId);
+  d.removedImages = [...new Set([...(d.removedImages || []), img.url].filter(Boolean))].slice(-24);
+  if (d.graphic?.photos) d.graphic.photos = d.graphic.photos.filter(p => p.url !== img.url);
+  if (d.graphic && !d.graphic.photos?.length && !d.images.length) d.graphic.thumb = d.graphic.custom ? d.graphic.thumb : '';
   d.updated = Date.now();
   save();
   return publicDraft(d);
@@ -813,7 +844,8 @@ export function restore({ drafts } = {}) {
       body: cleanUserText(raw.body || '').slice(0, 8000),
       status: raw.body ? 'ready' : 'error',
       error: raw.body ? '' : 'Restored without a write-up. Regenerate if you still want one.',
-      images: Array.isArray(raw.images) ? raw.images.filter(i => i?.url && /^https?:/i.test(i.url)).slice(0, 8) : [],
+      images: Array.isArray(raw.images) ? raw.images.filter(i => i?.url && (/^https?:/i.test(i.url) || String(i.url).startsWith('data:image/'))).slice(0, 8) : [],
+      removedImages: Array.isArray(raw.removedImages) ? raw.removedImages.map(String).slice(0, 24) : [],
       picked: Array.isArray(raw.picked) ? raw.picked.map(String).slice(0, 4) : [],
       graphic: packGraphic(raw.graphic),
       scheduleAt: String(raw.scheduleAt || '').slice(0, 40),

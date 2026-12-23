@@ -489,6 +489,11 @@ async function route(req, res) {
       try { return json(res, 200, { draft: FB.addImage(b.id, b.dataUrl) }); }
       catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
+    if (p === '/api/fb/drafts/image-delete' && req.method === 'POST') {
+      const b = await readJson(req);
+      try { return json(res, 200, { draft: FB.removeImage(b.id, b.imageId) }); }
+      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+    }
     if (p === '/api/fb/drafts/delete' && req.method === 'POST') {
       try { return json(res, 200, FB.removeDraft((await readJson(req)).id)); }
       catch (e) { return json(res, e.code || 400, { error: e.message }); }
