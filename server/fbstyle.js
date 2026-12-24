@@ -129,6 +129,29 @@ function heavyParagraph(p) {
   return sentences(p).length >= 3 || countWords(p) > 48;
 }
 
+function isStoryBeat(p) {
+  return countWords(p) <= 12 && sentences(p).length === 1;
+}
+
+export function parseFacebookDraft(raw) {
+  let t = String(raw || '').trim();
+  t = t.replace(/^```(?:json|text|markdown)?\s*/i, '').replace(/\s*```$/, '').trim();
+  if (/"headline"\s*:/.test(t) && /"paragraphs"\s*:/.test(t)) {
+    const blob = (t.match(/\{[\s\S]*\}/) || [])[0] || t;
+    try {
+      const j = JSON.parse(blob);
+      const paragraphs = Array.isArray(j.paragraphs) ? j.paragraphs.map(p => String(p).trim()).filter(Boolean) : [];
+      const headline = String(j.headline || j.hook || '').trim();
+      if (headline || paragraphs.length) return { headline, paragraphs };
+    } catch { /* fall through to plain text */ }
+  }
+  t = t.replace(/^(headline|hook)\s*:\s*/i, '');
+  const blocks = t.split(/\n\s*\n/).map(s => s.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+  if (blocks.length >= 2) return { headline: blocks[0], paragraphs: blocks.slice(1) };
+  const lines = t.split(/\n+/).map(s => s.replace(/^["'\s]+|["'\s]+$/g, '').trim()).filter(Boolean);
+  return { headline: lines[0] || '', paragraphs: lines.slice(1) };
+}
+
 export function shapeParagraphs(list) {
   let ps = (Array.isArray(list) ? list : String(list || '').split(/\n+/))
     .map(p => stripBanned(String(p).replace(/\s+/g, ' ')))
@@ -156,7 +179,8 @@ export function shapeParagraphs(list) {
   while (ps.length > 12) {
     let bi = 0, bl = Infinity;
     for (let i = 0; i < ps.length - 1; i++) {
-      const l = ps[i].length + ps[i + 1].length;
+      const beatPenalty = (isStoryBeat(ps[i]) || isStoryBeat(ps[i + 1])) ? 10000 : 0;
+      const l = ps[i].length + ps[i + 1].length + beatPenalty;
       if (l < bl) { bl = l; bi = i; }
     }
     ps.splice(bi, 2, (ps[bi] + ' ' + ps[bi + 1]).replace(/\s+/g, ' ').trim());
@@ -271,6 +295,36 @@ if (process.argv.includes('--check')) {
   if (opensAsNewsLead('Zohran Mamdani won City Hall on one big promise: he was going to make New York City affordable again.')) fails.push('story beat flagged');
   if (!headlineIsTeaser('HOLD ON!')) fails.push('teaser hold on');
   if (headlineIsTeaser(story.headline)) fails.push('story headline flagged as teaser');
+
+  const beats = [
+    'Every December, Americans brace for holiday bills while Washington keeps swiping the national credit card.',
+    'For more than a decade, Kentucky Senator Rand Paul has used his annual "Festivus" report to put those receipts out in the open.',
+    'On Wednesday, he dropped the 12th edition, and the headline number is staggering.',
+    'Out of more than $7 trillion the federal government spent this year, Paul flagged over $2 trillion in waste.',
+    'A huge share of that tab comes from interest on the national debt and improper payments.',
+    'Then you get to the individual line items, and it feels like a bad joke.',
+    'Taxpayers spent $237,595 on a Health and Human Services study looking at the brain chemistry of wine moms.',
+    'Another $952,155 went toward studying the mood effects of cocaine and nicotine on monkeys.',
+    'The State Department sent $344,138 to an NFL program promoting youth flag football overseas.',
+    'Paul summed it up cleanly with a line about airing grievances.',
+    'When Washington burns through $7 trillion in a single year, taxpayers are running out of patience.',
+    'Then the lawsuit hit.',
+    'Look closer at who was actually pulled off the streets.',
+  ];
+  const shapedBeats = shapeParagraphs(beats);
+  if (shapedBeats.length > 12) fails.push('shape still over 12: ' + shapedBeats.length);
+  if (!shapedBeats.includes('Then the lawsuit hit.')) fails.push('shape mashed Then the lawsuit hit.');
+  if (!shapedBeats.includes('Look closer at who was actually pulled off the streets.')) fails.push('shape mashed look closer beat');
+
+  const plain = parseFacebookDraft(`Rand Paul's new Festivus report just exposed $2 TRILLION in taxpayer waste, and the receipts are wild
+
+Every December, Americans brace for holiday bills while Washington keeps swiping the national credit card.
+
+Then the lawsuit hit.`);
+  if (plain.headline !== "Rand Paul's new Festivus report just exposed $2 TRILLION in taxpayer waste, and the receipts are wild") fails.push('plain headline parse');
+  if (plain.paragraphs.length !== 2 || plain.paragraphs[1] !== 'Then the lawsuit hit.') fails.push('plain paragraph parse: ' + JSON.stringify(plain.paragraphs));
+  const fromJson = parseFacebookDraft('{"headline":"A judge just FROZE the plan","paragraphs":["The deadline was already on the calendar.","Then the lawsuit hit."]}');
+  if (fromJson.headline !== 'A judge just FROZE the plan' || fromJson.paragraphs[1] !== 'Then the lawsuit hit.') fails.push('json fallback parse');
 
   if (fails.length) { console.error(fails.join('\n')); process.exit(1); }
   console.log('fbstyle ok', story.words, 'words', story.paragraphs.length, 'paragraphs');

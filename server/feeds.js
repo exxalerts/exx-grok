@@ -308,8 +308,14 @@ function ldArticleBody(html) {
   if (!best) return [];
   const text = unescape(best.replace(/<[^>]+>/g, '\n'));
   let ps = text.split(/\n+/).map(x => x.replace(/\s+/g, ' ').trim()).filter(x => x.length > 30);
-  if (ps.length <= 2 && text.length > 600) ps = (text.match(/[^.!?]+[.!?]+["”’]?(\s+|$)/g) || [text]).reduce((a, sen) => { const l = a[a.length - 1]; if (l && l.length < 280) a[a.length - 1] = (l + ' ' + sen.trim()).trim(); else a.push(sen.trim()); return a; }, []);
+  if (ps.length <= 2 && text.length > 600) ps = splitArticleSentences(text).reduce((a, sen) => { const l = a[a.length - 1]; if (l && l.length < 280) a[a.length - 1] = (l + ' ' + sen.trim()).trim(); else a.push(sen.trim()); return a; }, []);
   return ps.filter(x => !JUNK.test(x));
+}
+const ABBR_DOT = /\b(?:Sen|Rep|Gov|Lt|Gen|Col|Sgt|Dr|Mr|Mrs|Ms|Jr|Sr|St|Mt|Prof|Rev|vs|etc|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|U\.S|D\.C|[A-Z]|[A-Z]-?[A-Za-z]{1,3})\./g;
+export function splitArticleSentences(text) {
+  const masked = String(text || '').replace(ABBR_DOT, m => m.replace(/\./g, '\u0000'));
+  const parts = masked.match(/[^.!?]+(?:[.!?]+["”’)\]\s]*)+/g) || [masked];
+  return parts.map(s => s.replace(/\u0000/g, '.').replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 function htmlParagraphs(html) {
   let h = html.replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|figure|figcaption|iframe)[\s\S]*?<\/\1>/gi, ' ');
@@ -320,26 +326,91 @@ function htmlParagraphs(html) {
     /<main[\s>]([\s\S]*?)<\/main>/i,
   ];
   for (const re of regions) { const m = h.match(re); if (m) { const part = m[m.length - 1]; if ((part.match(/<p[\s>]/gi) || []).length >= 3) { h = part; break; } } }
-  return [...h.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map(m => strip(m[1])).filter(p => p.length > 40 && !JUNK.test(p));
+  return [...h.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)].map(m => strip(m[1]).replace(/\s+([,.;:!?])/g, '$1')).filter(p => p.length > 40 && !JUNK.test(p));
 }
 export function extractArticle(html = '') {
   const ld = ldArticleBody(html), hp = htmlParagraphs(html);
   const len = a => a.join(' ').length;
-  const useLd = len(ld) >= len(hp) * 0.8 && len(ld) > 200;
+  // Prefer real <p> article paragraphs when they exist. JSON-LD blobs often arrive as one block and lose names at abbreviations.
+  const useHtml = hp.length >= 3 && len(hp) >= 400 && len(hp) >= len(ld) * 0.7;
+  const useLd = !useHtml && len(ld) >= len(hp) * 0.8 && len(ld) > 200;
   const paragraphs = budget(useLd ? ld : hp);
   return { paragraphs, via: useLd ? 'json-ld' : 'html', chars: len(paragraphs) };
 }
 export const textChars = art => (art?.paragraphs || []).join(' ').length;
 
+function linkHref(html, rel) {
+  const re1 = new RegExp(`<link[^>]+rel=["']${rel}["'][^>]*href=["']([^"']+)["']`, 'i');
+  const re2 = new RegExp(`<link[^>]+href=["']([^"']+)["'][^>]*rel=["']${rel}["']`, 'i');
+  const m = String(html || '').match(re1) || String(html || '').match(re2);
+  return m ? unescape(m[1]).trim() : '';
+}
+export function isAmpUrl(url) {
+  try {
+    const u = new URL(url);
+    return /(^|\.)amp\./i.test(u.hostname) || /\/amp\/?$/i.test(u.pathname) || /\/amp\//i.test(u.pathname) || u.searchParams.has('amp') || /^(1|true|amp)$/i.test(u.searchParams.get('amp') || '');
+  } catch { return /\/amp\/?/i.test(String(url || '')); }
+}
+export function canonicalArticleUrl(url) {
+  try {
+    const u = new URL(url);
+    u.hash = '';
+    u.hostname = u.hostname.replace(/^amp\./i, '');
+    if (/^(1|true|amp)$/i.test(u.searchParams.get('amp') || '') || u.searchParams.has('amp')) u.searchParams.delete('amp');
+    u.pathname = u.pathname.replace(/\/amp\/?$/i, '/').replace(/\/amp\//ig, '/');
+    if (u.pathname !== '/' && !/\.[a-z0-9]{2,5}$/i.test(u.pathname)) u.pathname = u.pathname.replace(/\/?$/, '/');
+    return u.href;
+  } catch { return String(url || ''); }
+}
+export function ampArticleUrl(url) {
+  try {
+    const u = new URL(canonicalArticleUrl(url));
+    if (!/\/amp\/?$/i.test(u.pathname)) u.pathname = u.pathname.replace(/\/?$/, '/') + 'amp/';
+    return u.href;
+  } catch { return String(url || ''); }
+}
+export function articleAltUrls(url, html = '', base = url) {
+  const out = [];
+  const add = raw => {
+    if (!raw) return;
+    try {
+      const href = new URL(unescape(String(raw)), base || undefined).href;
+      if (/^https?:/i.test(href) && !out.includes(href)) out.push(href);
+    } catch { /* skip bad urls */ }
+  };
+  add(url);
+  add(linkHref(html, 'canonical'));
+  add(canonicalArticleUrl(url));
+  add(ampArticleUrl(url));
+  add(linkHref(html, 'amphtml'));
+  return out;
+}
+function richerFetch(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const ac = a.ex?.chars || 0, bc = b.ex?.chars || 0;
+  if (bc !== ac) return bc > ac ? b : a;
+  if (!!a.ok !== !!b.ok) return a.ok ? a : b;
+  return a;
+}
+async function fetchOneArticle(url) {
+  const r = await get(url, { timeout: 15000, headers: BROWSER_HEADERS });
+  const html = r.data || '';
+  return { ok: r.ok, status: r.status, finalUrl: r.url || url, html, ex: extractArticle(html) };
+}
+
 async function fetchArticle(real) {
-  const r = await get(real, { timeout: 15000, headers: BROWSER_HEADERS });
-  let html = r.data || '', ex = extractArticle(html), finalUrl = r.url || real, status = r.status;
-  // AMP copy if the page is thin and advertises one
-  const amp = (html.match(/<link[^>]+rel=["']amphtml["'][^>]*href=["']([^"']+)["']/i) || html.match(/<link[^>]+href=["']([^"']+)["'][^>]*rel=["']amphtml["']/i) || [])[1];
-  if (ex.chars < 800 && amp) {
-    try { const a = await get(new URL(unescape(amp), finalUrl).href, { timeout: 12000, headers: BROWSER_HEADERS }); const ea = extractArticle(a.data || ''); if (ea.chars > ex.chars) ex = { ...ea, via: 'amp' }; } catch { /* ignore */ }
+  let best = null;
+  try { best = await fetchOneArticle(real); } catch (e) { best = { ok: false, status: 0, finalUrl: real, html: '', ex: { paragraphs: [], via: '', chars: 0 }, error: String(e.message || e) }; }
+  const needAlt = !best.ok || (best.ex?.chars || 0) < 800 || isAmpUrl(real);
+  if (needAlt) {
+    for (const alt of articleAltUrls(real, best.html, best.finalUrl || real)) {
+      if (alt === real || alt === best.finalUrl) continue;
+      try { best = richerFetch(best, await fetchOneArticle(alt)); } catch { /* one alternate can fail */ }
+      if (best.ok && (best.ex?.chars || 0) >= 1500) break;
+    }
   }
-  return { ok: r.ok, status, finalUrl, html, ex };
+  return best;
 }
 
 // ---- Fallback when Google News links can't be decoded (Google rate-limits cloud servers like Render) ----
