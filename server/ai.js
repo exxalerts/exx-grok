@@ -382,98 +382,88 @@ ${list.map((c, i) => `${i} | ${c.title} | ${c.volume || '—'} | ${c.news || ''}
 
 // ---- American Patriot News long Facebook posts (story voice, not the X house style) ----
 export const FB_SYSTEM = `You write Facebook posts for the American Patriot News page.
-Voice: a storyteller talking to a friend. Compact, animated, conversational. Never a wire-service lead, never a news summary, never corporate, never AI-sounding.
+Voice: a storyteller talking to a friend. Compact, animated, conversational. Never a wire-service lead, never a news summary, never a dry recap of an X post, never corporate, never AI-sounding.
 Tell the story in short paragraphs a phone reader can swipe through. Each paragraph should pull the reader into the next.
+Line 1 is a concrete hook headline in sentence case, with 1 or 2 ALL-CAPS emphasis words where they punch.
 You only use facts from the material. You never invent names, ages, numbers, quotes, or outcomes.
 Always censor cuss words, sexual words, and sensitive words with asterisks in the headline and every paragraph, including inside direct quotes. Keep the rest of each word and the original capitalization: s*x, s*xual, s*xually, s*xuality, s*xes, sh*t, sh*tty, bullsh*t, f*ck, f*cking, f*cked, f*cker, motherf*cker, r*pe, r*ped, r*ping, r*pist, r*pists, b*tch, b*tches, b*tching, b*tchy, p*rn, p*rno, p*rnography, p*rnographic, su*cide, su*cidal, a*shole, d*ck, p*ssy, c*nt, wh*re, sl*t, pr*stitute, pr*stitution, ped*phile, mol*st, mol*sted, mol*station, and similar words of that kind.
 Write the post as plain text: hook headline on line 1, a blank line, then short paragraphs separated by blank lines.`;
 
 export const FB_EXAMPLES = `EXAMPLE (match the voice, pacing, turning points, and punch, never the facts):
-Rand Paul's new Festivus report just exposed $2 TRILLION in taxpayer waste, and the receipts are wild
+Smugglers covered a 40-foot boat in Christmas lights to sneak 19 people into California, and the Coast Guard saw RIGHT through it
 
-Every December, Americans brace for holiday bills while Washington keeps swiping the national credit card.
+Hours before San Diego's holiday boat parade was set to light up the harbor on December 13, a 40-foot vessel cruised toward the coast off Point Loma covered in Christmas lights.
 
-For more than a decade, Kentucky Senator Rand Paul has used his annual "Festivus" report to put those receipts out in the open, borrowing the famous "Seinfeld" tradition of airing grievances.
+To anyone glancing from shore, it looked like just another festive entry getting ready for the show.
 
-On Wednesday, he dropped the 12th edition, and the headline number is staggering.
+The U.S. Coast Guard was not fooled.
 
-Out of more than $7 trillion the federal government spent this year, Paul flagged over $2 trillion in waste.
+Crews intercepted the decorated boat off Point Loma and boarded it before it ever reached the harbor. Inside, they found 19 illegal immigrants packed aboard.
 
-A huge share of that tab comes from interest on the national debt, federal building maintenance backlogs, fraud, and $186 billion in improper payments sent out by mistake or outside program rules.
+"They were attempting to blend into a holiday boat parade," the Department of Homeland Security said on X.
 
-Then you get to the individual line items, and it feels like a bad joke.
+Every single one of the 19 people on board was arrested.
 
-Taxpayers spent $237,595 on a Health and Human Services study looking at the brain chemistry of "wine moms."
+And that boat was not an isolated case.
 
-Another $952,155 went toward studying the mood effects of cocaine and nicotine on monkeys.
+Between December 1 and December 15 alone, the Coast Guard apprehended 67 illegal migrants across multiple interdictions off Southern California, handing all 67 over to Border Patrol custody.
 
-The State Department sent $344,138 to an NFL program promoting youth flag football overseas, $25,000 went to bobsledding infrastructure in Jamaica, and $60,000 from the National Endowment for the Arts funded a ballet of "The Great Gatsby."
+Lt. Cmdr. Ellis James called maritime smuggling "inherently dangerous," saying Coast Guard crews stay focused on disrupting those operations, enforcing the law, and "safeguarding lives at sea."
 
-Paul summed it up cleanly: "Have a read and prepare to air your grievances!"
+Coast Guard Capt. Jason Hagen has warned that tighter enforcement on land pushes cartels out onto the water, noting, "there is no border wall in the ocean."
 
-When Washington burns through $7 trillion in a single year, it is no wonder taxpayers are running out of patience.
-
-EXAMPLE:
-The numbers from Trump's Memphis crime crackdown are in, and they are MASSIVE
-
-For years, Memphis carried a reputation nobody wants. It was seen as one of the most dangerous cities in America.
-
-Then President Donald Trump sent in the Memphis Safe Task Force to take the streets back.
-
-Now the results are finally on the table, and the drop in crime is hard to ignore.
-
-Since the operation began, the task force has made 15,338 arrests across the city.
-
-Look closer at who was actually pulled off the streets.
-
-Those arrests include 170 homicide charges, 1,618 narcotics charges, and 1,505 firearms charges. More than 1,725 known gang members were taken into custody, and authorities seized 2,526 illegal guns along the way.
-
-About 5% of those arrests came from immigration enforcement.
-
-Then the city's own crime numbers came out.
-
-Murders are down 26%. S*xual assaults dropped 23%. Aggravated assaults fell 22%, robberies plunged 35%, and motor vehicle thefts collapsed by 46%.
-
-White House spokeswoman Lauren Bis said residents can finally rejoice this Christmas season after years of soft-on-crime policies, adding, "President Trump restored law and order and made Memphis safe again."
-
-Turns out, when you actually arrest violent criminals and take their guns off the streets, crime falls fast.
+This time, though, a string of Christmas lights was not enough to slip past the Coast Guard.
 
 EXAMPLE:
-A Biden judge just FROZE the Trump administration's plan to deport 4,400 Somali refugees
+House voted to OVERRULE Trump on the release of the Epstein files!
 
-The deadline was already on the calendar, and the offer to leave was already on the table.
+President Trump had just said no.
 
-Last week, Secretary of State Marco Rubio made a major call. He determined that thousands of Somali refugees who came to the United States and never obtained green cards could be deported.
+With one veto, he tried to stop the Epstein Files Transparency Act II from becoming law and keep those files from moving forward.
 
-On Tuesday, Homeland Security Secretary Markwayne Mullin put teeth behind it. He gave those 4,400 refugees until February 15 to self-deport or "face immediate deportation and removal."
+On Capitol Hill, that is usually where a bill dies. Overriding a president takes two thirds of the House, a bar so high that most efforts never even get close.
 
-Mullin even offered anyone who complied $3,000 and a free flight home.
+This one did not just clear it. It blew past it.
 
-Then the lawsuit hit.
+Lawmakers from both parties lined up on the same side, turning what looked like a final block into a fast and very public fight over transparency.
 
-Advocacy groups rushed to court to stop the clock. They argued the Trump administration slowed down green card processing, keeping those refugees from getting permanent residency in the first place.
+Then the vote came in, 415 to 5, only hours after Trump blocked it.
 
-One day later, they got their lifeline.
+That margin tells the story. Five votes against, hundreds for, and a clear message that the House was not willing to let the veto stand.
 
-On Wednesday, Massachusetts federal judge Myong Jin Joun, a Biden appointee, stepped in and pumped the brakes on the entire deportation push.
+The override now puts the pressure squarely on what happens next for the Epstein files, and whether the push for release keeps moving despite the president's objection.
 
-His order blocks the administration's plan until January 8, 2027, giving the court time to weigh the legal arguments.
+EXAMPLE:
+Xi Jinping makes unexpected move and stays to have a SECOND DINNER with Trump!
 
-The ruling does not stop the deportations outright, and the February 15 deadline is still looming in the background.
+President Trump shared the update himself, and the detail that stood out was not something on a formal schedule.
 
-For now, though, one Biden-appointed judge in Massachusetts just brought a federal removal plan to a screeching halt.`;
+This was supposed to be a visit with a clear ending. Xi Jinping comes to Florida, the two leaders meet face to face, and then the Chinese leader heads back home.
+
+Trump said that is exactly what he expected to happen. He figured Xi would want to get on a plane and fly back to China.
+
+It would have been the normal move, and nobody would have thought twice about it.
+
+But that is not how tonight is ending.
+
+Xi agreed to stay for a second dinner with Trump tonight in Florida, adding more time together after the visit could have already been over.
+
+That is why this matters. Leaders at this level do not add hours to a trip like this for no reason. Extra time at the table means more conversation, more direct talk, and a visit that is lasting longer than even Trump expected.
+
+He could have flown home. He chose to stay for dinner instead.`;
 
 export const FB_RULES = `Write ONE Facebook post as plain text.
 Line 1 is the hook headline. Then a blank line. Then 8 to 12 short paragraphs, each separated by a blank line.
 Rules:
 - Total length 150 to 300 words, sweet spot 175 to 245, counting the headline.
 - 8 to 12 very short paragraphs after the headline. Each paragraph is 1 or 2 sentences. Separate paragraphs with blank lines. No walls of text.
-- Line 1 is one original, concrete hook headline. Never copy the source headline. Sentence case: capitalize the first word, proper names, and acronyms only. Never capitalize every word. Use 1 or 2 ALL-CAPS emphasis words where they punch (TRILLION, MASSIVE, FROZE, BLEW). Avoid vague teaser hooks like "HOLD ON!" or "ARE YOU SERIOUS!?".
-- This is a STORY, not a news article. Paragraph 2 is the opening beat. NEVER open with an inverted-pyramid news lead ("On Friday...", "Officials announced...", "The City Council voted...", "Agriculture Secretary X sent..."). Open by setting a scene, a human stake, or an expectation that is about to be flipped.
-- Tell the story in chronological order so each paragraph pulls the reader into the next. Include 2 to 3 short turning-point paragraphs that shift momentum (e.g. "Then the lawsuit hit.", "Look closer at who was actually pulled off the streets.", "Then the city's own crime numbers came out.", "Then you get to the individual line items, and it feels like a bad joke.", "One day later, they got their lifeline.").
+- Line 1 is one original, concrete hook headline. Never copy the source headline. Sentence case: capitalize the first word, proper names, and acronyms only. Never capitalize every word. ALWAYS use 1 or 2 ALL-CAPS emphasis words where they punch (RIGHT, OVERRULE, SECOND, NEVER, FROZE). A headline with zero ALL-CAPS emphasis words is a miss. Do not write a dry straight-news lead such as "The Trump Justice Department just put Texas on notice...". Avoid vague teaser hooks like "HOLD ON!" or "ARE YOU SERIOUS!?".
+- This is a STORY, not a news article. Paragraph 2 is the opening beat. NEVER open with an inverted-pyramid news lead ("On Friday...", "Officials announced...", "The City Council voted...", "Agriculture Secretary X sent...", "Texas faced a massive backlog..."). Open by setting a scene, a human stake, or an expectation that is about to be flipped. Example opening: "Hours before San Diego's holiday boat parade was set to light up the harbor on December 13, a 40-foot vessel cruised toward the coast off Point Loma covered in Christmas lights."
+- If the source is an X post, retell the story. Do not rewrite the tweet as a news bulletin, and do not flatten it into a dry Justice Department recap.
+- Tell the story in chronological order so each paragraph pulls the reader into the next. Include 2 to 3 short turning-point paragraphs that shift momentum (e.g. "The U.S. Coast Guard was not fooled.", "And that boat was not an isolated case.", "Then the vote came in, 415 to 5, only hours after Trump blocked it.", "But that is not how tonight is ending.").
 - Keep those turning-point beats as their own short paragraphs. Do not bury them inside a longer summary paragraph.
 - Save the sharpest reveal, number, or twist for 60 to 90 percent of the way through.
-- Close on one punchy payoff line or pointed stake, not a dry summary. Examples of the right kicker energy: "When Washington burns through $7 trillion in a single year, it is no wonder taxpayers are running out of patience." / "Turns out, when you actually arrest violent criminals and take their guns off the streets, crime falls fast."
+- Close on one punchy payoff line or pointed stake, not a dry summary. Examples of the right kicker energy: "This time, though, a string of Christmas lights was not enough to slip past the Coast Guard." / "He could have flown home. He chose to stay for dinner instead."
 - Direct quotes must be word for word, except cuss, sexual, and sensitive words inside those quotes still get asterisks.
 - NEVER use an em dash or an en dash. Use periods, commas, or parentheses.
 - NO hashtags. NO emojis. NO outlet credit. NO author credit. NO "according to" a website. NO URLs.
@@ -481,13 +471,19 @@ Rules:
 - Use numerals for numbers. Do not invent a fact that is not in the material.
 - Match the approved examples' cadence: conversational, specific, and punchy. Do not write a news summary.`;
 
+function fbSourceTitle(item, art) {
+  const title = String(item?.title || '').trim();
+  if (title && title !== 'Reading link…') return title;
+  return String(art?.title || art?.tweet || title || '').trim();
+}
+
 function fbMaterial(item, art) {
   const lines = [];
-  if (item.kind === 'x') lines.push('This source is an X post. The post text below is the full post. Retell it. Do not paste it.');
+  if (item.kind === 'x') lines.push('This source is an X post. The post text below is the full post. Retell it as a Facebook story in the example voice. Do not paste it, and do not rewrite it as a dry news bulletin.');
   else lines.push('This source is a news article. Retell it in your own words. Do not paste it.');
   if (item.src) lines.push('Account or outlet (do not name the outlet or the author in the post): ' + item.src);
   if (item.dateText) lines.push('When it was posted: ' + item.dateText);
-  lines.push('Source title or post text:\n' + (item.title || ''));
+  lines.push('Source title or post text:\n' + (fbSourceTitle(item, art) || ''));
   if (art?.tweet && art.tweet !== item.title) lines.push('Full post:\n' + art.tweet);
   if (item.summary) lines.push('Summary:\n' + item.summary);
   if (art?.description) lines.push('Description:\n' + art.description);
@@ -501,11 +497,13 @@ function fbMaterial(item, art) {
 
 const fbSig = t => new Set(String(t).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 5));
 function fbExamplesFor(item, art) {
-  const h = fbSig([item?.title, art?.title, item?.summary].filter(Boolean).join(' '));
+  const h = fbSig([item?.title, art?.title, item?.summary, art?.tweet, ...(art?.paragraphs || []).slice(0, 4)].filter(Boolean).join(' '));
   const blocks = FB_EXAMPLES.split(/\nEXAMPLE:\n/);
-  const kept = blocks.filter((ex, i) => {
+  const kept = blocks.filter(ex => {
     const head = ex.replace(/^EXAMPLE \(match[^\n]*\n/, '').split('\n')[0];
-    return [...fbSig(head)].filter(w => h.has(w)).length < 3;
+    const headHit = [...fbSig(head)].filter(w => h.has(w)).length;
+    const bodyHit = [...fbSig(ex)].filter(w => h.has(w)).length;
+    return headHit < 2 && bodyHit < 6;
   });
   return (kept.length ? kept : blocks).join('\nEXAMPLE:\n');
 }
@@ -522,8 +520,11 @@ function fbRewriteWhy(post, sourceTitle) {
   if (post.words < 150) reasons.push('Add the missing turns until you are between 175 and 245 words.');
   if (post.words > 300) reasons.push('Cut to between 175 and 245 words.');
   if (reasons.includes('news lead opening')) reasons.push('Open paragraph 2 on a scene, a human stake, or an expectation about to flip. Do not start with a news lead.');
-  if (!(post.paragraphs || []).some(p => String(p).split(/\s+/).filter(Boolean).length <= 12)) {
-    reasons.push('Keep 2 or 3 short turning-point paragraphs of their own, like "Then the lawsuit hit."');
+  if (reasons.includes('headline missing ALL-CAPS emphasis') || reasons.includes('dry news headline')) {
+    reasons.push('Rewrite line 1 as a concrete story hook with 1 or 2 ALL-CAPS emphasis words, like "the Coast Guard saw RIGHT through it".');
+  }
+  if (reasons.includes('missing turning-point beat')) {
+    reasons.push('Keep 2 or 3 short turning-point paragraphs of their own, like "The U.S. Coast Guard was not fooled."');
   }
   return { overlap, reasons: [...new Set(reasons)] };
 }
@@ -539,14 +540,41 @@ function betterFbPost(next, prev, sourceTitle) {
   return next.words >= 120 ? next : prev;
 }
 
+async function rewriteFacebookHeadline(post, sourceTitle) {
+  const ask = `${FB_RULES}
+
+Rewrite ONLY the hook headline for this American Patriot News post.
+Keep it one original sentence-case line with 1 or 2 ALL-CAPS emphasis words.
+Do not copy this source title: ${sourceTitle.split('\n')[0] || '(none)'}
+Do not write a dry news lead.
+Output only the headline.
+
+CURRENT HEADLINE:
+${post.headline}
+
+POST:
+${post.full}`;
+  try {
+    const raw = await chat([
+      { role: 'system', content: FB_SYSTEM },
+      { role: 'user', content: ask },
+    ], { json: false, temperature: 0.7, max_tokens: 120 });
+    const line = String(raw || '').split('\n').map(s => s.trim()).filter(Boolean)[0] || '';
+    if (!line) return post;
+    return finishPost(line, post.paragraphs, sourceTitle);
+  } catch {
+    return post;
+  }
+}
+
 export async function generateFacebookPost(item, art) {
-  const sourceTitle = [item.title, art?.tweet].filter(Boolean).join('\n');
+  const sourceTitle = [fbSourceTitle(item, art), art?.tweet].filter(Boolean).join('\n');
   const ask = assembleFacebookPrompt(item, art);
-  const once = async extra => {
+  const once = async (extra, temperature = 0.85) => {
     const raw = await chat([
       { role: 'system', content: FB_SYSTEM },
       { role: 'user', content: ask + (extra || '') },
-    ], { json: false, temperature: 0.7, max_tokens: 1800 });
+    ], { json: false, temperature, max_tokens: 1800 });
     const parsed = parseFacebookDraft(raw);
     const headline = String(parsed.headline || '').slice(0, 400);
     const paragraphs = Array.isArray(parsed.paragraphs) ? parsed.paragraphs.map(p => String(p)) : [];
@@ -555,13 +583,18 @@ export async function generateFacebookPost(item, art) {
   let post = await once();
   let check = fbRewriteWhy(post, sourceTitle);
   if (check.reasons.length) {
-    const again = await once(`\n\nYour previous draft missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite the whole post as a compact story, not a news summary.`);
+    const again = await once(`\n\nYour previous draft missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite the whole post as a compact story, not a news summary. Line 1 needs 1 or 2 ALL-CAPS emphasis words.`, 0.7);
     post = betterFbPost(again, post, sourceTitle);
     check = fbRewriteWhy(post, sourceTitle);
     if (check.reasons.length) {
-      const last = await once(`\n\nThe last draft still missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite again. Match the example rhythm: hook headline, scene or stake opening, short turning points, late payoff, one kicker line.`);
+      const last = await once(`\n\nThe last draft still missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite again. Match the example rhythm: hook headline with ALL-CAPS emphasis, scene or stake opening, short turning points, late payoff, one kicker line.`, 0.65);
       post = betterFbPost(last, post, sourceTitle);
+      check = fbRewriteWhy(post, sourceTitle);
     }
+  }
+  if (check.reasons.some(r => /headline|ALL-CAPS|dry news|copied source/.test(r))) {
+    const headed = await rewriteFacebookHeadline(post, sourceTitle);
+    post = betterFbPost(headed, post, sourceTitle);
   }
   if (!post.headline || post.words < 40) throw new Error('The write-up came back empty. Try Regenerate.');
   return post;

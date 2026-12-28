@@ -396,6 +396,8 @@ async function readMaterial(draft) {
 
 function rememberStory(draft, art) {
   const story = state.stories.find(s => s.id === draft.storyId);
+  if (art?.title && (!draft.source.title || draft.source.title === 'Reading link…')) draft.source.title = art.title;
+  if (art?.description && !draft.source.summary) draft.source.summary = String(art.description).slice(0, 400);
   if (!story) return;
   if (art?.title && (!story.title || story.title === 'Reading link…')) story.title = art.title;
   if (art?.image && !story.image) story.image = art.image;

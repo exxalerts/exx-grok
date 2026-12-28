@@ -1,7 +1,7 @@
 // Offline checks for @EXXAlerts prompt assembly and post-processing. No network, no API keys.
 import { STYLE_FINDINGS, SHORT_EXAMPLES, LONG_EXAMPLES, RULES_SHORT, RULES_LONG, CENSOR } from './style.js';
 import { cleanPost, polish, headlineOverlap, headlineNeedsWork, factsSurvive, assemblePostPrompt, assembleFacebookPrompt, FB_SYSTEM, FB_EXAMPLES, FB_RULES } from './ai.js';
-import { finishPost, opensAsNewsLead, fbNeedsRewrite, censorText, parseFacebookDraft, shapeParagraphs } from './fbstyle.js';
+import { finishPost, opensAsNewsLead, fbNeedsRewrite, censorText, parseFacebookDraft, shapeParagraphs, headlineHasEmphasis, headlineIsDryNews } from './fbstyle.js';
 
 const fails = [];
 const ok = (cond, msg) => { if (!cond) fails.push(msg); };
@@ -109,25 +109,27 @@ const murder = cleanPost('ALERT: Man charged with murder after victim was killed
 ok(/\bmurder\b/.test(murder) && /\bkilled\b/.test(murder), 'murder and killed stay uncensored');
 
 ok(FB_SYSTEM.includes('storyteller'), 'FB system prompt keeps the storyteller voice');
+ok(FB_SYSTEM.includes('ALL-CAPS emphasis'), 'FB system prompt requires ALL-CAPS hook emphasis');
 ok(FB_SYSTEM.includes('including inside direct quotes'), 'FB system prompt censors inside quotes');
 ok(FB_SYSTEM.includes('s*xual') && FB_SYSTEM.includes('r*pe') && FB_SYSTEM.includes('su*cide'), 'FB system prompt lists asterisk examples');
 ok(FB_RULES.includes('175 to 245'), 'FB rules keep the 175-245 sweet spot');
 ok(FB_RULES.includes('NEVER open with an inverted-pyramid news lead'), 'FB rules ban news-lead openings');
+ok(FB_RULES.includes('ALWAYS use 1 or 2 ALL-CAPS emphasis words'), 'FB rules require ALL-CAPS hook emphasis');
 ok(FB_RULES.includes('turning-point'), 'FB rules ask for turning-point paragraphs');
 ok(FB_RULES.includes('including inside direct quotes'), 'FB rules censor inside quotes');
 ok(FB_RULES.includes('s*xual') && FB_RULES.includes('motherf*cker') && FB_RULES.includes('ped*phile'), 'FB rules list censor examples');
-ok(FB_EXAMPLES.includes('Then the lawsuit hit.'), 'FB examples include the approved lawsuit turning point');
-ok(FB_EXAMPLES.includes('Look closer at who was actually pulled off the streets.'), 'FB examples include the approved Memphis turning point');
-ok(FB_EXAMPLES.includes('and the receipts are wild'), 'FB examples keep the Festivus hook');
-ok(FB_EXAMPLES.includes('they are MASSIVE'), 'FB examples keep the Memphis hook');
-ok(FB_EXAMPLES.includes('just FROZE the Trump administration'), 'FB examples keep the Somali judge hook');
-ok(FB_EXAMPLES.includes('taxpayers are running out of patience.'), 'FB examples keep the Festivus kicker');
-ok(FB_EXAMPLES.includes('crime falls fast.'), 'FB examples keep the Memphis kicker');
-ok(FB_EXAMPLES.includes('screeching halt.'), 'FB examples keep the Somali judge kicker');
-ok(FB_EXAMPLES.includes('S*xual assaults dropped 23%'), 'FB examples keep the censored Memphis crime line');
+ok(FB_RULES.includes('Do not rewrite the tweet as a news bulletin'), 'FB rules stop X posts from becoming dry news recaps');
+ok(FB_EXAMPLES.includes('the Coast Guard saw RIGHT through it'), 'FB examples include the gold Christmas boat hook');
+ok(FB_EXAMPLES.includes('The U.S. Coast Guard was not fooled.'), 'FB examples include the gold Coast Guard turning point');
+ok(FB_EXAMPLES.includes('And that boat was not an isolated case.'), 'FB examples include the gold isolated-case turning point');
+ok(FB_EXAMPLES.includes('House voted to OVERRULE Trump'), 'FB examples keep the posted Epstein hook');
+ok(FB_EXAMPLES.includes('SECOND DINNER with Trump'), 'FB examples keep the posted Xi dinner hook');
+ok(FB_EXAMPLES.includes('a string of Christmas lights was not enough to slip past the Coast Guard.'), 'FB examples keep the gold Christmas kicker');
+ok(FB_EXAMPLES.includes('He chose to stay for dinner instead.'), 'FB examples keep the Xi kicker');
 ok(!FB_EXAMPLES.includes('Then the federal numbers came out.'), 'FB examples no longer use the older Mamdani summary set');
 ok(!FB_EXAMPLES.includes('The New York City Council just voted 41 to 8'), 'FB examples no longer open on the old council-vote news lead');
 ok(!FB_EXAMPLES.includes('Agriculture Secretary Brooke Rollins sent messages'), 'FB examples no longer open on the old Rollins news lead');
+ok(!FB_EXAMPLES.includes('and the receipts are wild'), 'FB examples no longer lead with the older Festivus set');
 ok(opensAsNewsLead('The New York City Council just voted 41 to 8 to pass the Delivery Protection Act.'), 'old Amazon example opening is a news lead');
 
 const fbItem = {
@@ -142,21 +144,33 @@ const fbArt = {
 };
 const fbPrompt = assembleFacebookPrompt(fbItem, fbArt);
 ok(fbPrompt.includes(FB_RULES), 'FB prompt includes FB_RULES');
-ok(fbPrompt.includes('Then the lawsuit hit.'), 'FB prompt includes the approved story example');
+ok(fbPrompt.includes('The U.S. Coast Guard was not fooled.'), 'FB prompt includes the gold Christmas story example');
 ok(fbPrompt.includes('MATERIAL:'), 'FB prompt includes MATERIAL');
 ok(fbPrompt.includes('NYC inflation outpaces nation under Mamdani'), 'FB prompt includes the source title');
 ok(fbPrompt.includes('Write the post as plain text only.'), 'FB prompt asks for plain text');
 ok(!fbPrompt.includes('Return JSON only.'), 'FB prompt no longer asks for JSON');
 ok(!fbPrompt.includes('The New York City Council just voted 41 to 8'), 'FB prompt does not include the old news-lead example');
 
-const festivusPrompt = assembleFacebookPrompt({
-  src: 'The Hill',
-  title: 'Rand Paul highlights $2 trillion in government waste in annual Festivus report',
-  summary: 'The Kentucky senator issued his 12th Festivus report.',
+const christmasPrompt = assembleFacebookPrompt({
+  src: 'dailywire.com',
+  title: 'Reading link…',
+  summary: '',
   kind: 'news',
-}, { paragraphs: ['Sen. Rand Paul issued his annual Festivus report.'] });
-ok(!festivusPrompt.includes('Rand Paul\'s new Festivus report just exposed'), 'FB prompt drops the Festivus example when writing that same story');
-ok(festivusPrompt.includes('Then the lawsuit hit.'), 'FB prompt keeps a different approved example for the Festivus story');
+}, {
+  title: 'Smugglers Try To Cloak Their Crimes In Christmas Decorations',
+  paragraphs: ['The Coast Guard intercepted a 40-foot vessel covered in Christmas lights off Point Loma.'],
+});
+ok(christmasPrompt.includes('Smugglers Try To Cloak Their Crimes In Christmas Decorations'), 'FB prompt uses the fetched article title when the link card still says Reading link');
+ok(!christmasPrompt.includes('the Coast Guard saw RIGHT through it'), 'FB prompt drops the Christmas example when writing that same story');
+ok(christmasPrompt.includes('House voted to OVERRULE Trump'), 'FB prompt keeps a different approved example for the Christmas boat story');
+
+const xPrompt = assembleFacebookPrompt({
+  src: '@EricLDaugh',
+  title: 'The Trump Justice Department just notified a federal judge it plans to obtain Texas voter rolls',
+  kind: 'x',
+}, { tweet: 'The Trump Justice Department just notified a federal judge it plans to obtain Texas voter rolls' });
+ok(xPrompt.includes('do not rewrite it as a dry news bulletin'), 'X-post FB prompt tells the model not to write a news bulletin');
+ok(xPrompt.includes('the Coast Guard saw RIGHT through it'), 'X-post FB prompt still includes the gold Christmas example');
 
 const exampleBlocks = FB_EXAMPLES.split(/\nEXAMPLE:\n/).map((ex, i) => i === 0 ? ex.replace(/^EXAMPLE \(match[^\n]*\n/, '') : ex);
 for (const block of exampleBlocks) {
@@ -169,9 +183,30 @@ for (const block of exampleBlocks) {
 }
 
 const parsedPlain = parseFacebookDraft(exampleBlocks[0]);
-ok(parsedPlain.paragraphs.includes('Then you get to the individual line items, and it feels like a bad joke.'), 'plain parser keeps Festivus turning point');
+ok(parsedPlain.paragraphs.includes('The U.S. Coast Guard was not fooled.'), 'plain parser keeps the gold Coast Guard turning point');
+ok(headlineHasEmphasis(parsedPlain.headline), 'gold Christmas headline has ALL-CAPS emphasis');
+ok(!headlineIsDryNews(parsedPlain.headline), 'gold Christmas headline is not a dry news lead');
 const mashed = shapeParagraphs([...parsedPlain.paragraphs, 'Then the lawsuit hit.', 'Look closer at who was actually pulled off the streets.']);
 ok(mashed.includes('Then the lawsuit hit.') && mashed.includes('Look closer at who was actually pulled off the streets.'), 'paragraph shaper keeps short turning-point beats');
+ok(mashed.includes('The U.S. Coast Guard was not fooled.'), 'paragraph shaper keeps the gold Coast Guard beat');
+
+const dryHeadline = 'The Trump Justice Department just put Texas on notice it wants the full unredacted voter rolls before the new governor takes over';
+ok(!headlineHasEmphasis(dryHeadline), 'dry Texas headline has no ALL-CAPS emphasis');
+ok(headlineIsDryNews(dryHeadline), 'dry Texas headline is flagged as news-lead writing');
+const dryPost = finishPost(dryHeadline, [
+  'Texas faced a massive backlog of voter registrations that sat unprocessed for months.',
+  'A software glitch blocked applications from reaching county offices.',
+  'Voters who had recently moved reported being turned away at polling places.',
+  'The Department of Justice received complaints that eligible people could not cast ballots.',
+  'On December 23 the Justice Department filed a notice in federal court.',
+  'It plans to request the complete unredacted voter rolls on December 30.',
+  'Then the timing became clear.',
+  'The move comes weeks before the new governor is sworn in.',
+  'The filing states the goal is to check whether eligible voters were disenfranchised.',
+  'That deadline keeps the records in state hands while a Republican secretary of state is still in charge.',
+], 'Texas voter rolls');
+ok(fbNeedsRewrite(dryPost, 'Texas voter rolls').includes('headline missing ALL-CAPS emphasis'), 'dry Texas draft fails the rewrite gate');
+ok(fbNeedsRewrite(dryPost, 'Texas voter rolls').includes('dry news headline'), 'dry Texas draft is flagged as a news headline');
 
 const censorCases = [
   ['sexual', 's*xual'], ['Sexual', 'S*xual'], ['SEXUAL', 'S*XUAL'],
