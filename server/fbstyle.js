@@ -203,6 +203,52 @@ export function headlineIsTeaser(headline) {
   return /^(HOLD ON|ARE YOU SERIOUS|WAIT FOR IT|YOU WON'?T BELIEVE)\b/i.test(String(headline || '').replace(/[!?]+$/g, '').trim());
 }
 
+const HEADLINE_ACRONYM = new Set('USA FBI DOJ DHS ICE CIA IRS GOP CEO NYC LAPD NYPD CDC FDA NATO SEAL SWAT DNA HIV AIDS COVID RSVP VIP USDA ATF DEA TSA FAA EPA FCC FEMA USPS'.split(' '));
+
+function headlineCore(word) {
+  return String(word || '').replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+}
+
+export function headlineEmphasisWords(headline) {
+  return String(headline || '').split(/\s+/).map(headlineCore).filter(core => {
+    if (core.length < 3) return false;
+    if (core !== core.toUpperCase() || !/[A-Z]/.test(core)) return false;
+    if (HEADLINE_ACRONYM.has(core)) return false;
+    return true;
+  });
+}
+
+export function headlineHasEmphasis(headline) {
+  const n = headlineEmphasisWords(headline).length;
+  return n >= 1 && n <= 3;
+}
+
+export function headlineIsDryNews(headline) {
+  const t = String(headline || '').replace(/[!?]+$/g, '').trim();
+  if (!t) return false;
+  if (headlineHasEmphasis(t)) return false;
+  if (opensAsNewsLead(t)) return true;
+  if (/^The .{0,90}\b(just|has|have|had|is|are|was|were|plans|plan|wants|want|notified|filed)\b/i.test(t)) return true;
+  if (/\bjust (put|notified|announced|said|told|filed|asked|requested|confirmed)\b/i.test(t)) return true;
+  return t.split(/\s+/).filter(Boolean).length >= 14;
+}
+
+function sameHook(a, b) {
+  const n = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return !!(n(a) && n(a) === n(b));
+}
+
+function looksLikeHookLine(p) {
+  const t = String(p || '').trim();
+  if (!t || t.length > 240) return false;
+  if (sentences(t).length > 2) return false;
+  return headlineHasEmphasis(t);
+}
+
+export function hasTurningBeat(paragraphs) {
+  return (paragraphs || []).some(p => isStoryBeat(p));
+}
+
 export function fbNeedsRewrite(post, sourceTitle = '') {
   const reasons = [];
   const words = post?.words || 0;
@@ -213,18 +259,27 @@ export function fbNeedsRewrite(post, sourceTitle = '') {
   if (paras.length < 8 || paras.length > 12) reasons.push(`paragraph count ${paras.length}`);
   if (opensAsNewsLead(paras[0])) reasons.push('news lead opening');
   if (headlineIsTeaser(post?.headline)) reasons.push('teaser headline');
+  if (post?.headline && !headlineHasEmphasis(post.headline)) reasons.push('headline missing ALL-CAPS emphasis');
+  if (headlineIsDryNews(post?.headline)) reasons.push('dry news headline');
+  if (!hasTurningBeat(paras)) reasons.push('missing turning-point beat');
+  if (paras[0] && post?.headline && sameHook(paras[0], post.headline)) reasons.push('headline repeated in body');
   if (/[—–]/.test(post?.full || '')) reasons.push('dashes');
   if (/(^|\s)#\w|https?:\/\//.test(post?.full || '')) reasons.push('hashtag or url');
-  if (sourceTitle && post?.headline && post.headline.toLowerCase() === String(sourceTitle).split('\n')[0].trim().toLowerCase()) {
+  const srcHead = String(sourceTitle || '').split('\n')[0].trim();
+  if (srcHead && srcHead !== 'Reading link…' && post?.headline && post.headline.toLowerCase() === srcHead.toLowerCase()) {
     reasons.push('copied source headline');
   }
   return reasons;
 }
 
 export function finishPost(headline, paragraphs, sourceTitle = '') {
-  const h = sentenceStyleHeadline(headline, sourceTitle);
+  let h = sentenceStyleHeadline(headline, sourceTitle);
   let ps = shapeParagraphs(paragraphs);
-  if (ps[0] && h && ps[0].toLowerCase() === h.toLowerCase()) ps = ps.slice(1);
+  if (ps[0] && h && sameHook(ps[0], h)) ps = ps.slice(1);
+  if (ps[0] && looksLikeHookLine(ps[0]) && (!h || !headlineHasEmphasis(h) || headlineIsDryNews(h))) {
+    h = sentenceStyleHeadline(ps[0], sourceTitle);
+    ps = ps.slice(1);
+  }
   const body = ps.join('\n\n');
   const full = [h, body].filter(Boolean).join('\n\n');
   return { headline: h, body, paragraphs: ps, full, words: countWords(full) };
@@ -325,6 +380,71 @@ Then the lawsuit hit.`);
   if (plain.paragraphs.length !== 2 || plain.paragraphs[1] !== 'Then the lawsuit hit.') fails.push('plain paragraph parse: ' + JSON.stringify(plain.paragraphs));
   const fromJson = parseFacebookDraft('{"headline":"A judge just FROZE the plan","paragraphs":["The deadline was already on the calendar.","Then the lawsuit hit."]}');
   if (fromJson.headline !== 'A judge just FROZE the plan' || fromJson.paragraphs[1] !== 'Then the lawsuit hit.') fails.push('json fallback parse');
+
+  const gold = finishPost(
+    'Smugglers covered a 40-foot boat in Christmas lights to sneak 19 people into California, and the Coast Guard saw RIGHT through it',
+    [
+      "Hours before San Diego's holiday boat parade was set to light up the harbor on December 13, a 40-foot vessel cruised toward the coast off Point Loma covered in Christmas lights.",
+      'To anyone glancing from shore, it looked like just another festive entry getting ready for the show.',
+      'The U.S. Coast Guard was not fooled.',
+      'Crews intercepted the decorated boat off Point Loma and boarded it before it ever reached the harbor. Inside, they found 19 illegal immigrants packed aboard.',
+      '"They were attempting to blend into a holiday boat parade," the Department of Homeland Security said on X.',
+      'Every single one of the 19 people on board was arrested.',
+      'And that boat was not an isolated case.',
+      'Between December 1 and December 15 alone, the Coast Guard apprehended 67 illegal migrants across multiple interdictions off Southern California, handing all 67 over to Border Patrol custody.',
+      'Lt. Cmdr. Ellis James called maritime smuggling "inherently dangerous," saying Coast Guard crews stay focused on disrupting those operations, enforcing the law, and "safeguarding lives at sea."',
+      'Coast Guard Capt. Jason Hagen has warned that tighter enforcement on land pushes cartels out onto the water, noting, "there is no border wall in the ocean."',
+      'This time, though, a string of Christmas lights was not enough to slip past the Coast Guard.',
+    ],
+    'Smugglers Try To Cloak Their Crimes In Christmas Decorations'
+  );
+  if (gold.words < 150 || gold.words > 300) fails.push('gold words ' + gold.words);
+  if (gold.paragraphs.length < 8 || gold.paragraphs.length > 12) fails.push('gold paras ' + gold.paragraphs.length);
+  if (!gold.headline.includes('RIGHT')) fails.push('gold caps');
+  if (!gold.paragraphs.includes('The U.S. Coast Guard was not fooled.')) fails.push('gold turning point fooled');
+  if (!gold.paragraphs.includes('And that boat was not an isolated case.')) fails.push('gold turning point isolated');
+  if (fbNeedsRewrite(gold, 'Smugglers Try To Cloak Their Crimes In Christmas Decorations').length) {
+    fails.push('gold rewrite: ' + fbNeedsRewrite(gold).join(', '));
+  }
+
+  const dryTexas = finishPost(
+    'The Trump Justice Department just put Texas on notice it wants the full unredacted voter rolls before the new governor takes over',
+    [
+      'Texas faced a massive backlog of voter registrations that sat unprocessed for months.',
+      'A software glitch blocked applications from reaching county offices.',
+      'Voters who had recently moved reported being turned away at polling places.',
+      'The Department of Justice received complaints that eligible people could not cast ballots.',
+      'On December 23 the Justice Department filed a notice in federal court.',
+      'It plans to request the complete unredacted voter rolls on December 30.',
+      'Then the timing became clear.',
+      'The move comes weeks before the new governor is sworn in.',
+      'The filing states the goal is to check whether eligible voters were disenfranchised.',
+      'That deadline keeps the records in state hands while a Republican secretary of state is still in charge.',
+    ],
+    'The Trump Justice Department just notified a federal judge'
+  );
+  const dryReasons = fbNeedsRewrite(dryTexas, 'The Trump Justice Department just notified a federal judge');
+  if (!dryReasons.includes('headline missing ALL-CAPS emphasis')) fails.push('dry texas missing caps check: ' + dryReasons.join(', '));
+  if (!dryReasons.includes('dry news headline')) fails.push('dry texas news headline check: ' + dryReasons.join(', '));
+  if (headlineHasEmphasis(dryTexas.headline)) fails.push('dry texas falsely counted as emphasized');
+  if (!headlineHasEmphasis(gold.headline)) fails.push('gold headline emphasis missed');
+  if (headlineIsDryNews(gold.headline)) fails.push('gold headline flagged as dry news');
+  if (!headlineIsDryNews(dryTexas.headline)) fails.push('dry texas headline not flagged');
+
+  const promoted = finishPost(
+    'Smugglers tried to hide illegal immigrants on a boat covered in Christmas lights during a holiday parade',
+    [
+      'Smugglers covered a 40-foot boat in Christmas lights to sneak 19 people into California, and the Coast Guard saw RIGHT through it',
+      ...gold.paragraphs,
+    ],
+    'Smugglers Try To Cloak Their Crimes In Christmas Decorations'
+  );
+  if (!promoted.headline.includes('RIGHT')) fails.push('promote hook headline: ' + promoted.headline);
+  if (promoted.paragraphs[0] && sameHook(promoted.paragraphs[0], promoted.headline)) fails.push('promoted hook still in body');
+
+  if (!headlineHasEmphasis('19 people were shot over Christmas weekend in Chicago, and 7 NEVER made it home')) fails.push('NEVER emphasis');
+  if (headlineHasEmphasis('The FBI and DOJ just opened a new case in NYC')) fails.push('acronyms counted as emphasis');
+  if (headlineHasEmphasis('HOLD ON')) { /* teaser, not a caps pass by itself */ }
 
   if (fails.length) { console.error(fails.join('\n')); process.exit(1); }
   console.log('fbstyle ok', story.words, 'words', story.paragraphs.length, 'paragraphs');
