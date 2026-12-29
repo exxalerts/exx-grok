@@ -89,7 +89,7 @@ function publicStory(s) {
   };
 }
 function publicDraft(d) {
-  const { extra, botToken, botTokenExp, ...rest } = d;
+  const { extra, botToken, botTokenExp, copyLocked, gen, ...rest } = d;
   if (rest.posted) rest.posted = packPosted(rest.posted);
   return rest;
 }
@@ -397,8 +397,13 @@ async function readMaterial(draft) {
   return art;
 }
 
+function botCopyReady(draft) {
+  return !!(draft && draft.status === 'ready' && draft.writer === 'bot' && draft.headline && draft.body);
+}
+
 function rememberStory(draft, art) {
   const story = state.stories.find(s => s.id === draft.storyId);
+  // Source metadata only. Never copy a fetched article title onto the draft headline.
   if (art?.title && (!draft.source.title || draft.source.title === 'Reading link…')) draft.source.title = art.title;
   if (art?.description && !draft.source.summary) draft.source.summary = String(art.description).slice(0, 400);
   if (!story) return;
@@ -407,6 +412,12 @@ function rememberStory(draft, art) {
   if (art?.images?.length) story.images = art.images;
   if (art?.description && !story.summary) story.summary = String(art.description).slice(0, 400);
   if (art?.url && !story.pubUrl) story.pubUrl = art.url;
+}
+
+function keepDraftCopy(draft, headline, body, writer) {
+  draft.headline = headline;
+  draft.body = body;
+  draft.writer = writer;
 }
 
 function withTimeout(promise, ms, fallback) {
@@ -430,27 +441,38 @@ function collectArticleText(draft, art) {
   return Bot.trimArticleText(chunks.filter(Boolean).join('\n\n'));
 }
 
+function applyLateMaterial(draft, art, gen) {
+  const live = state.drafts.find(d => d.id === draft.id);
+  if (!live || live !== draft || (gen != null && draft.gen !== gen) || !art) return;
+  const headline = draft.headline;
+  const body = draft.body;
+  const writer = draft.writer;
+  rememberStory(draft, art);
+  applyImages(draft, art);
+  // A late title fetch may fill source metadata and photos. It must not rewrite the write-up.
+  keepDraftCopy(draft, headline, body, writer);
+  draft.updated = Date.now();
+  save();
+}
+
 async function quickMaterial(draft) {
   const kind = draft.source.kind || 'news';
+  const gen = draft.gen;
   if (kind === 'x') {
     const tweet = draft.source.title || '';
     const art = { tweet, paragraphs: [], images: [], image: draft.source.image || '', title: tweet, ok: true };
     const links = [...tweet.matchAll(/https?:\/\/[^\s)]+/g)].map(m => m[0]).filter(u => !/x\.com|twitter\.com/i.test(u)).slice(0, 1);
     if (links[0]) {
-      const page = await withTimeout(
-        articleMeta(links[0], { fresh: true, title: tweet.slice(0, 180), src: draft.source.src }).catch(() => null),
-        Bot.articleFetchMs(),
-        null,
-      );
+      const pending = articleMeta(links[0], { fresh: true, title: tweet.slice(0, 180), src: draft.source.src }).catch(() => null);
+      const page = await withTimeout(pending, Bot.articleFetchMs(), null);
       if (page) Object.assign(art, page, { tweet });
+      else pending.then(late => applyLateMaterial(draft, late, gen)).catch(() => {});
     }
     return art;
   }
-  const art = await withTimeout(
-    articleMeta(draft.source.pubUrl || draft.source.url, { fresh: false, title: draft.source.title, src: draft.source.src }).catch(() => null),
-    Bot.articleFetchMs(),
-    null,
-  );
+  const pending = articleMeta(draft.source.pubUrl || draft.source.url, { fresh: false, title: draft.source.title, src: draft.source.src }).catch(() => null);
+  const art = await withTimeout(pending, Bot.articleFetchMs(), null);
+  if (!art) pending.then(late => applyLateMaterial(draft, late, gen)).catch(() => {});
   return art || { paragraphs: [], title: draft.source.title || '', blocked: true };
 }
 
@@ -464,14 +486,17 @@ function applyReadyGraphic(draft) {
 }
 
 async function runSiteDraft(draft) {
+  if (botCopyReady(draft) || draft.copyLocked) return;
   draft.writingWith = 'site';
   draft.updated = Date.now();
   save();
   if (!has.ai) throw Object.assign(new Error('AI key missing.'), { code: 'NO_AI' });
   const art = await readMaterial(draft);
+  if (botCopyReady(draft)) return;
   rememberStory(draft, art);
   applyImages(draft, art);
   if (!art.ok) {
+    if (botCopyReady(draft)) return;
     draft.status = 'error';
     draft.error = art.error || 'Could not read the full source, so no write-up was saved.';
     draft.writingWith = '';
@@ -484,6 +509,7 @@ async function runSiteDraft(draft) {
     kind: draft.source.kind || 'news', dateText: draft.source.dateText || '',
     summary: draft.source.summary || '', notes: draft.notes || '', extra: draft.extra || '',
   }, art);
+  if (botCopyReady(draft) || draft.copyLocked) return;
   draft.headline = post.headline;
   draft.body = post.body;
   draft.words = post.words;
@@ -503,6 +529,7 @@ async function tryBotDraft(draft) {
   try { art = await quickMaterial(draft); } catch { art = {}; }
   rememberStory(draft, art);
   applyImages(draft, art);
+  if (botCopyReady(draft)) return true;
   const { token } = Bot.issueToken(draft.id);
   const payload = {
     draftId: draft.id,
@@ -512,22 +539,25 @@ async function tryBotDraft(draft) {
     callbackUrl: Bot.callbackUrl(),
     callbackToken: token,
   };
+  const waiting = Bot.waitForCallback(draft.id, Bot.callbackWaitMs());
   try {
     await Bot.postWebhook(payload);
   } catch (e) {
     log('bot webhook failed', draft.id, e.message);
     Bot.dropToken(draft.id);
     Bot.cancelWait(draft.id);
-    return false;
+    await waiting.catch(() => false);
+    return botCopyReady(draft);
   }
-  const arrived = await Bot.waitForCallback(draft.id, Bot.callbackWaitMs());
-  if (draft.status === 'ready' && draft.writer === 'bot') return true;
+  const arrived = await waiting;
+  if (botCopyReady(draft)) return true;
   Bot.dropToken(draft.id);
   if (!arrived) log('bot callback timed out', draft.id);
   return false;
 }
 
 async function runDraft(draft) {
+  draft.gen = (draft.gen || 0) + 1;
   draft.status = 'generating';
   draft.error = '';
   draft.headline = '';
@@ -535,27 +565,30 @@ async function runDraft(draft) {
   draft.words = 0;
   draft.writer = '';
   draft.writingWith = '';
+  draft.copyLocked = false;
   draft.updated = Date.now();
   save();
   try {
     applyImages(draft, {});
     const wrote = await tryBotDraft(draft);
-    if (wrote || (draft.status === 'ready' && draft.writer === 'bot')) {
+    if (wrote || botCopyReady(draft)) {
       draft.updated = Date.now();
       save();
       return;
     }
+    if (botCopyReady(draft)) return;
     draft.writingWith = 'site';
     draft.updated = Date.now();
     save();
     await runSiteDraft(draft);
   } catch (e) {
-    if (draft.status === 'ready' && draft.writer === 'bot') return;
+    if (botCopyReady(draft)) return;
     draft.status = 'error';
     draft.error = e.code === 'NO_AI' ? e.message : (e.message || 'Write-up failed.');
     draft.writingWith = '';
     log('fb draft failed', draft.id, draft.error);
   }
+  if (botCopyReady(draft)) return;
   draft.updated = Date.now();
   save();
 }
@@ -568,8 +601,8 @@ export function applyBotCallback({ draftId, token, headline, body } = {}) {
   if (!check.ok) throw bad('Invalid callback token', 401);
   if (d.posted) throw bad('Draft is already posted', 409);
   if (d.status !== 'generating' || d.writingWith !== 'bot') throw bad('Draft is not waiting for a write-up', 409);
-  const head = cleanUserText(headline).slice(0, 400);
-  const text = cleanUserText(body).slice(0, 8000);
+  const head = cleanUserText(String(headline ?? '')).slice(0, 400);
+  const text = cleanUserText(String(body ?? '')).slice(0, 8000);
   if (!head || !text) throw bad('Headline and body are required');
   d.headline = head;
   d.body = text;
@@ -578,6 +611,7 @@ export function applyBotCallback({ draftId, token, headline, body } = {}) {
   d.error = '';
   d.writer = 'bot';
   d.writingWith = '';
+  d.copyLocked = true;
   applyReadyGraphic(d);
   d.updated = Date.now();
   save();
@@ -780,9 +814,10 @@ function packGraphic(g) {
 
 export function updateDraft(id, patch) {
   const d = must(id);
-  if (patch.headline != null) d.headline = cleanUserText(patch.headline).slice(0, 400);
-  if (patch.body != null) d.body = cleanUserText(patch.body).slice(0, 8000);
+  if (patch.headline != null) d.headline = cleanUserText(String(patch.headline)).slice(0, 400);
+  if (patch.body != null) d.body = cleanUserText(String(patch.body)).slice(0, 8000);
   d.words = countWords([d.headline, d.body].filter(Boolean).join('\n\n'));
+  if (patch.headline != null || patch.body != null) d.copyLocked = true;
   if (patch.scheduleAt != null) d.scheduleAt = String(patch.scheduleAt || '').slice(0, 40);
   if (patch.scheduleNote != null) d.scheduleNote = String(patch.scheduleNote || '').slice(0, 300);
   if (Array.isArray(patch.picked)) d.picked = patch.picked.map(x => String(x)).slice(0, 8);

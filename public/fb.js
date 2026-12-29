@@ -47,7 +47,7 @@ function mergeDrafts(list) {
   S.drafts = (list || []).map(n => {
     const old = prev.get(n.id);
     const card = document.querySelector(`[data-draft="${CSS.escape(n.id)}"]`);
-    if (old && card?.dataset.dirty === '1') {
+    if (old && (card?.dataset.dirty === '1' || card?.dataset.saving === '1')) {
       n.headline = old.headline; n.body = old.body;
     }
     return n;
@@ -252,7 +252,7 @@ function paintCount(card) {
 }
 
 function draftMediaKey(d) {
-  return [(d.images || []).map(i => i.id).join(','), (d.picked || []).join(','), d.graphic?.preview || d.graphic?.thumb ? '1' : '0', (d.graphic?.preview || d.graphic?.thumb || '').length, d.graphic?.maker || '', d.graphic?.makerState?.text || '', d.updated || 0].join('|');
+  return [(d.images || []).map(i => i.id).join(','), (d.picked || []).join(','), d.graphic?.preview || d.graphic?.thumb ? '1' : '0', (d.graphic?.preview || d.graphic?.thumb || '').length, d.graphic?.maker || '', d.graphic?.makerState?.text || '', d.updated || 0, d.headline || '', d.source?.title || ''].join('|');
 }
 
 function renderDrafts() {
@@ -266,9 +266,10 @@ function renderDrafts() {
     const el = grid.querySelector(`[data-draft="${CSS.escape(d.id)}"]`);
     const focused = el && el.contains(document.activeElement);
     const typing = focused && /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '');
+    const dirty = el?.dataset.dirty === '1' || el?.dataset.saving === '1';
     const media = draftMediaKey(d);
     if (!el) grid.append(draftCard(d));
-    else if ((el.dataset.status !== d.status || el.dataset.media !== media || el.dataset.writing !== (d.writingWith || '') || el.dataset.writer !== (d.writer || '')) && !typing) el.replaceWith(draftCard(d));
+    else if ((el.dataset.status !== d.status || el.dataset.media !== media || el.dataset.writing !== (d.writingWith || '') || el.dataset.writer !== (d.writer || '')) && !typing && !dirty) el.replaceWith(draftCard(d));
     else if (!focused && el.dataset.status === 'ready' && d.status === 'ready') {
       const agoEl = el.querySelector('.draft-ago');
       if (agoEl) agoEl.textContent = ago(d.created);
@@ -290,9 +291,11 @@ function renderPostedBtn() {
 function draftById(id) { return S.drafts.find(d => d.id === id); }
 function fields(card, d) {
   const g = name => card.querySelector(`[data-field="${name}"]`);
+  const headlineEl = card?.querySelector('.draft-headline');
+  const bodyEl = card?.querySelector('.draft-body');
   return {
-    headline: g('headline')?.value ?? d.headline,
-    body: g('body')?.value ?? d.body,
+    headline: headlineEl ? headlineEl.value : (g('headline')?.value ?? d.headline),
+    body: bodyEl ? bodyEl.value : (g('body')?.value ?? d.body),
   };
 }
 
@@ -301,12 +304,18 @@ async function saveDraft(id) {
   const card = document.querySelector(`[data-draft="${CSS.escape(id)}"]`);
   const patch = card ? fields(card, d) : { headline: d.headline, body: d.body };
   Object.assign(d, patch);
-  const r = await api('/api/fb/drafts/save', { method: 'POST', body: { id, ...patch, picked: d.picked, graphic: d.graphic ? { ...d.graphic, thumb: d.graphic.thumb || '' } : null } });
-  Object.assign(d, r.draft);
-  if (card) card.dataset.dirty = '';
-  writeLocal();
-  toast('Edits saved');
-  renderDrafts();
+  if (card) card.dataset.saving = '1';
+  try {
+    const r = await api('/api/fb/drafts/save', { method: 'POST', body: { id, headline: patch.headline, body: patch.body, picked: d.picked, graphic: d.graphic ? { ...d.graphic, thumb: d.graphic.thumb || '' } : null } });
+    Object.assign(d, r.draft);
+    if (card) { card.dataset.dirty = ''; card.dataset.saving = ''; }
+    writeLocal();
+    toast('Edits saved');
+    renderDrafts();
+  } catch (e) {
+    if (card) card.dataset.saving = '';
+    throw e;
+  }
 }
 
 async function startX(url, btn) {
