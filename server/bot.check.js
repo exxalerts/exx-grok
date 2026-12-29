@@ -77,6 +77,11 @@ function hmacHex(secret, t, raw) {
   check(saved.body.includes('bullsh*t'), 'callback runs censoring');
   check(!saved.body.includes('bullshit'), 'raw swear removed');
 
+  const manual = 'Police say a 76-year-old man mailed PORK and hate notes to two Philly mosques, and a post box camera gave him away';
+  const edited = FB.updateDraft('cb1', { headline: manual, body: saved.body });
+  check(edited.headline === manual, 'manual headline with digits saves in full on the first try');
+  check(edited.headline !== 'Police say a', 'manual headline is not cut at the first number');
+
   let reused = false;
   try { FB.applyBotCallback({ draftId: 'cb1', token, headline: 'Again', body: 'Nope' }); }
   catch (e) { reused = e.code === 401; }
@@ -348,6 +353,95 @@ async function api(base, cookie, pathName, body) {
     });
   } finally {
     hook.close();
+  }
+}
+
+// ---- slow title fetch finishing after the bot callback must not replace the headline ----
+{
+  const secret = 'slow-fetch-secret';
+  const hookPort = 19100 + Math.floor(Math.random() * 400);
+  const articlePort = 19600 + Math.floor(Math.random() * 300);
+  const ARTICLE_TITLE = 'Philadelphia police have arrested a 76-year-old man they believe sent a pork sandwich to a Mosque with an anti- Islamic note attached to it.';
+  const BOT_HEADLINE = 'Police say a 76-year-old man mailed PORK to two Philly mosques';
+  const BOT_BODY = 'Police said the packages went to two mosques.\n\nA 76-year-old man is now in custody.';
+  const MANUAL = 'Police say a 76-year-old man mailed PORK and hate notes to two Philly mosques, and a post box camera gave him away';
+  let lastPayload = null;
+
+  const article = http.createServer(async (_req, res) => {
+    await sleep(3200);
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><html><head>
+      <meta property="og:title" content="${ARTICLE_TITLE}">
+      <title>${ARTICLE_TITLE}</title>
+      <meta property="og:description" content="Police arrested a man in the mosque mailing case.">
+      </head><body><article>
+      <p>Philadelphia police arrested a 76-year-old man they believe mailed pork and an anti-Islamic note to a mosque. Investigators said a camera near a post box helped identify the suspect after the packages arrived at two mosques in Philadelphia.</p>
+      <p>The man faces charges connected to the mailings and remains in custody while detectives finish the case file. Community leaders asked police to keep patrols near the mosques after the threatening packages were opened on Walnut Street.</p>
+      <p>Police said the envelopes had a return address that did not belong to the suspect, and postal video showed him at the box. The arrest came after detectives from two districts worked with the postal service on the case.</p>
+      <p>Officials said a similar package arrived three days later at a second mosque, which is why the charges include two counts of ethnic intimidation, stalking, and harassment in the Philadelphia case.</p>
+      <p>Captains said the investigation moved quickly once the postal service matched the mailing location to video outside the mosques, and the suspect was taken into custody the following evening after detectives finished reviewing the footage.</p>
+      <p>Neighbors near the post box told reporters they had seen the same older man mailing envelopes on more than one afternoon, which helped detectives narrow the timeline after the second mosque reported a similar package.</p>
+      </article></body></html>`);
+  });
+  await listen(article, articlePort);
+
+  try {
+    await withApp({
+      EXX_BOT_WEBHOOK_URL: `http://127.0.0.1:${hookPort}/hook`,
+      EXX_BOT_WEBHOOK_SECRET: secret,
+      BOT_CALLBACK_WAIT_MS: '10000',
+      BOT_ARTICLE_FETCH_MS: '800',
+    }, async ({ base, cookie }) => {
+      const liveHook = http.createServer(async (req, res) => {
+        const raw = await readReq(req);
+        lastPayload = JSON.parse(raw.toString('utf8') || '{}');
+        res.writeHead(202); res.end('ok');
+        setTimeout(async () => {
+          const r = await fetch(base + '/api/bot-post', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              draftId: lastPayload.draftId,
+              token: lastPayload.callbackToken,
+              headline: BOT_HEADLINE,
+              body: BOT_BODY,
+            }),
+          });
+          const d = await r.json().catch(() => ({}));
+          check(r.status === 200 && d.ok === true, 'slow-fetch callback returns 200');
+          check(d.draft?.headline === BOT_HEADLINE, 'callback stores the bot headline exactly as sent');
+        }, 150);
+      });
+      await listen(liveHook, hookPort);
+      try {
+        const started = await api(base, cookie, '/api/fb/link', { url: `http://127.0.0.1:${articlePort}/story`, text: '' });
+        check(started.status === 200 && started.data.draft?.id, 'slow-fetch link draft created');
+        const draftId = started.data.draft.id;
+        const ready = await waitFor(async () => {
+          const listed = await api(base, cookie, '/api/fb');
+          const d = (listed.data.drafts || []).find(x => x.id === draftId);
+          return d && d.status === 'ready' ? d : false;
+        }, 12000, 'slow-fetch bot ready');
+        check(ready.writer === 'bot', 'slow-fetch draft labeled Grok Bot');
+        check(ready.headline === BOT_HEADLINE, 'ready headline is the bot headline, not the article title');
+        check(ready.body.includes('76-year-old man is now in custody'), 'bot body kept');
+
+        await sleep(5000);
+        const later = ((await api(base, cookie, '/api/fb')).data.drafts || []).find(x => x.id === draftId);
+        check(later?.headline === BOT_HEADLINE, 'late title fetch does not overwrite the bot headline');
+        check(later?.source?.title === ARTICLE_TITLE, 'late title fetch still fills the source title');
+        check(later?.writer === 'bot', 'late title fetch keeps the Grok Bot label');
+
+        const saved = await api(base, cookie, '/api/fb/drafts/save', { id: draftId, headline: MANUAL, body: later.body });
+        check(saved.data.draft?.headline === MANUAL, 'first manual save keeps the full headline');
+        const listed = ((await api(base, cookie, '/api/fb')).data.drafts || []).find(x => x.id === draftId);
+        check(listed?.headline === MANUAL, 'saved headline stays intact after the late fetch window');
+      } finally {
+        liveHook.close();
+      }
+    });
+  } finally {
+    article.close();
   }
 }
 
