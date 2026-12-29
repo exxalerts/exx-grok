@@ -57,6 +57,9 @@ export const cfg = {
   trendsMin: num('TRENDS_REFRESH_MIN', 15),
   allowPublish: !/^(0|false|no|off)$/i.test(e('ALLOW_PUBLISH', '1')),
   dryRun: e('DRY_RUN') === '1' || e('DRY_RUN').toLowerCase() === 'true',
+  botWebhookUrl: e('EXX_BOT_WEBHOOK_URL'),
+  botWebhookSecret: e('EXX_BOT_WEBHOOK_SECRET'),
+  publicUrl: e('PUBLIC_URL') || e('RENDER_EXTERNAL_URL'),
 };
 
 export const has = {

@@ -15,9 +15,10 @@ import * as Marks from './marks.js';
 import * as Clip from './clip.js';
 import * as XSheet from './xsheet.js';
 import * as FB from './fb.js';
+import * as Bot from './bot.js';
 
 const PUBLIC = path.join(ROOT, 'public');
-const DATA = path.join(ROOT, 'data');
+const DATA = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
 fs.mkdirSync(DATA, { recursive: true });
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
 
@@ -205,6 +206,17 @@ function redirect(res, loc, extra = {}) {
 async function route(req, res) {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   const p = url.pathname;
+  Bot.rememberOrigin(req);
+
+  // Bot callback: token is the auth. No login session and no X-EXX-App header.
+  if (p === '/api/bot-post') {
+    if (req.method !== 'POST') return json(res, 405, { error: 'POST required' });
+    let body;
+    try { body = JSON.parse((await readBody(req, 64e3)).toString('utf8') || '{}'); }
+    catch { return json(res, 400, { error: 'bad json' }); }
+    try { return json(res, 200, { ok: true, draft: FB.applyBotCallback(body) }); }
+    catch (e) { return json(res, e.code && e.code < 600 ? e.code : 400, { error: e.message }); }
+  }
 
   if (Auth.authEnabled()) {
     if (p === '/login' && req.method === 'GET') {
