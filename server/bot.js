@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cfg } from './env.js';
 import { timingEqual } from './auth.js';
+import { kvGet, kvSet, kvEnabled } from './marks.js';
+
+const TOKEN_KV_KEY = 'exx:bot-tokens';
 
 export const ARTICLE_TEXT_MAX = 15000;
 // Grok Bot truncates webhook bodies at about 4 KB. Keep the signed JSON under that
@@ -48,25 +51,42 @@ export function callbackUrl() {
   return origin.replace(/\/+$/, '') + '/api/bot-post';
 }
 
-function saveTokens() {
-  if (!tokenFile) return;
+function tokenSnapshot() {
   const obj = {};
   for (const [id, rec] of tokens) {
     if (rec?.token && rec.exp > Date.now()) obj[id] = { token: rec.token, exp: rec.exp };
   }
-  try { fs.writeFileSync(tokenFile, JSON.stringify(obj)); } catch { /* disk is best effort */ }
+  return obj;
 }
 
-export function initTokens(dataDir) {
+function loadTokenMap(raw) {
+  const now = Date.now();
+  for (const [id, rec] of Object.entries(raw || {})) {
+    if (rec?.token && Number(rec.exp) > now) tokens.set(id, { token: String(rec.token), exp: Number(rec.exp) });
+  }
+}
+
+function saveTokens() {
+  const body = JSON.stringify(tokenSnapshot());
+  if (tokenFile) {
+    try {
+      const tmp = tokenFile + '.tmp';
+      fs.writeFileSync(tmp, body);
+      fs.renameSync(tmp, tokenFile);
+    } catch { /* disk is best effort */ }
+  }
+  if (kvEnabled()) kvSet(TOKEN_KV_KEY, body).catch(e => console.warn('bot tokens: Key Value save failed:', e.message));
+}
+
+export async function initTokens(dataDir) {
   tokenFile = path.join(dataDir, 'bot-tokens.json');
   tokens.clear();
+  try { loadTokenMap(JSON.parse(fs.readFileSync(tokenFile, 'utf8'))); } catch { /* first run */ }
+  if (!kvEnabled()) return;
   try {
-    const raw = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
-    const now = Date.now();
-    for (const [id, rec] of Object.entries(raw || {})) {
-      if (rec?.token && Number(rec.exp) > now) tokens.set(id, { token: String(rec.token), exp: Number(rec.exp) });
-    }
-  } catch { /* first run */ }
+    const remote = await kvGet(TOKEN_KV_KEY);
+    if (remote) loadTokenMap(JSON.parse(remote));
+  } catch (e) { console.warn('bot tokens: Key Value load failed:', e.message); }
 }
 
 export function issueToken(draftId) {

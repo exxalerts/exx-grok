@@ -54,8 +54,18 @@ function mergeDrafts(list) {
   });
 }
 
+async function fetchFb() {
+  for (let i = 0; i < 24; i++) {
+    try { return await api('/api/fb'); }
+    catch (e) {
+      if (Number(e.code) !== 503) throw e;
+      await new Promise(r => setTimeout(r, 250));
+    }
+  }
+  return api('/api/fb');
+}
 async function loadFb() {
-  const data = await api('/api/fb');
+  const data = await fetchFb();
   S.fb = data;
   S.stories = data.stories || [];
   mergeDrafts(data.drafts || []);
@@ -1043,7 +1053,7 @@ async function boot() {
   ensureLink();
   const local = readLocal();
   try {
-    let data = await api('/api/fb');
+    let data = await fetchFb();
     if (local?.drafts?.length) {
       const have = new Set((data.drafts || []).map(d => d.id));
       const extra = local.drafts.filter(d => d?.id && !have.has(d.id));

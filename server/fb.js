@@ -1,12 +1,13 @@
 // American Patriot News: Facebook story column, link submissions, and Post Drafts.
-// Drafts persist in data/fb.json and, when configured, the same Key Value store as Posted marks.
+// Drafts persist in DATA_DIR/fb.json (use a Render persistent disk in production) and,
+// when configured, the same Key Value store as Posted marks.
 import fs from 'node:fs';
 import path from 'node:path';
 import { has } from './env.js';
 import { get, parseRss, articleMeta, findCoverage, textChars, isJunkImageUrl, filterStoryPhotos } from './feeds.js';
 import * as AI from './ai.js';
 import { cleanUserText, countWords } from './fbstyle.js';
-import { kvGet, kvSet } from './marks.js';
+import { kvGet, kvSet, kvEnabled } from './marks.js';
 import * as XSheet from './xsheet.js';
 import * as Bot from './bot.js';
 
@@ -40,9 +41,10 @@ const QUERIES = [
 ];
 
 const state = { stories: [], drafts: [], status: '', error: '', updated: 0, refreshing: false };
-let file = '', ready = false;
+let file = '', ready = false, kvReadable = false;
 const flying = new Map();
 let refreshRun = null;
+let persistLatest = null, persistRun = null;
 
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
 const sid = url => 'fb-' + Buffer.from(String(url)).toString('base64url').slice(-22);
@@ -121,25 +123,74 @@ export function snapshot() {
   };
 }
 
+function writeAtomic(target, body) {
+  const tmp = target + '.tmp';
+  fs.writeFileSync(tmp, body);
+  fs.renameSync(tmp, target);
+}
+
+function snapshotBody() {
+  return JSON.stringify({ stories: state.stories, drafts: state.drafts, status: state.status, error: state.error, updated: state.updated });
+}
+
+async function pumpPersist() {
+  while (persistLatest != null) {
+    const payload = persistLatest;
+    persistLatest = null;
+    if (!kvEnabled() || !kvReadable) continue;
+    try {
+      await kvSet(KV_KEY, payload);
+    } catch (e) {
+      log('facebook drafts: Key Value save failed:', e.message, `(${payload.length} bytes)`);
+    }
+  }
+}
+
+function queuePersist(body) {
+  persistLatest = body;
+  if (!persistRun) {
+    persistRun = pumpPersist().finally(() => {
+      persistRun = null;
+      if (persistLatest != null) queuePersist(persistLatest);
+    });
+  }
+  return persistRun;
+}
+
 function save() {
   state.updated = Date.now();
-  const body = JSON.stringify({ stories: state.stories, drafts: state.drafts, status: state.status, error: state.error, updated: state.updated });
-  try { if (file) fs.writeFileSync(file, body); } catch { /* disk is best effort */ }
-  kvSet(KV_KEY, body).catch(() => {});
+  const body = snapshotBody();
+  try { if (file) writeAtomic(file, body); }
+  catch (e) { log('facebook drafts: disk save failed:', e.message); }
+  queuePersist(body);
+}
+
+export function isReady() { return ready; }
+export async function flushPersist() {
+  while (persistRun || persistLatest != null) {
+    if (!persistRun && persistLatest != null) queuePersist(persistLatest);
+    await (persistRun || Promise.resolve());
+  }
 }
 
 export async function init(dataDir) {
-  Bot.initTokens(dataDir);
+  await Bot.initTokens(dataDir);
   file = path.join(dataDir, 'fb.json');
   let best = null;
   try { best = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { best = null; }
-  try {
-    const remote = await kvGet(KV_KEY);
-    if (remote) {
-      const parsed = JSON.parse(remote);
-      if ((parsed.updated || 0) >= (best?.updated || 0)) best = parsed;
+  if (kvEnabled()) {
+    try {
+      const remote = await kvGet(KV_KEY);
+      kvReadable = true;
+      if (remote) {
+        const parsed = JSON.parse(remote);
+        if ((parsed.updated || 0) >= (best?.updated || 0)) best = parsed;
+      }
+    } catch (e) {
+      kvReadable = false;
+      log('facebook drafts: Key Value load failed, using disk copy:', e.message);
     }
-  } catch { /* file copy stands */ }
+  }
   state.stories = Array.isArray(best?.stories) ? best.stories : [];
   state.drafts = Array.isArray(best?.drafts) ? best.drafts : [];
   for (const d of state.drafts) if (d?.posted) d.posted = packPosted(d.posted);
@@ -148,6 +199,7 @@ export async function init(dataDir) {
   const now = Date.now();
   state.stories = state.stories.filter(s => s?.id && s?.title && now - (s.added || 0) < (s.origin === 'link' ? DAY : 7 * DAY));
   ready = true;
+  if (best) save();
   for (const d of state.drafts) if (d.status === 'generating') kick(d);
   log(`facebook drafts: ${state.drafts.length}, stories: ${state.stories.length}`);
 }

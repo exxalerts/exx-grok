@@ -58,7 +58,7 @@ function hmacHex(secret, t, raw) {
 // ---- tokens ----
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'exx-bot-tok-'));
-  initTokens(dir);
+  await initTokens(dir);
   const a = issueToken('draft-a');
   check(!!a.token && a.token.length >= 32, 'token is random');
   check(consumeToken('draft-a', 'nope').ok === false, 'bad token rejected');
@@ -77,7 +77,7 @@ function hmacHex(secret, t, raw) {
 // ---- callback apply: censor, keep paragraphs, skip rewrite ----
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'exx-bot-fb-'));
-  initTokens(dir);
+  await initTokens(dir);
   await FB.init(dir);
   FB.seedDraft({ id: 'cb1', status: 'generating', writingWith: 'bot' });
   const { token } = issueToken('cb1');

@@ -1,16 +1,23 @@
-# Blueprint for a free Render web service.
+# Blueprint for the Render web service.
 # Secrets (sync: false) must be entered in the Render dashboard; they are never stored in this file.
+# Persistent disks need a paid web service. The live exx-grok service is already on 0.5c-512mb.
 services:
   - type: web
     name: exx-grok
     runtime: docker
-    plan: free
+    plan: 0.5c-512mb
     dockerfilePath: ./Dockerfile
     # GET /login returns 200 when APP_PASSWORD is set, or 302 to / when it is blank.
     healthCheckPath: /login
+    disk:
+      name: exx-grok-data
+      mountPath: /app/data
+      sizeGB: 1
     envVars:
       - key: HOST
         value: "0.0.0.0"
+      - key: DATA_DIR
+        value: /app/data
       - key: NODE_ENV
         value: production
       - key: APP_PASSWORD
