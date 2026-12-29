@@ -20,7 +20,15 @@ import * as Bot from './bot.js';
 const PUBLIC = path.join(ROOT, 'public');
 const DATA = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data');
 fs.mkdirSync(DATA, { recursive: true });
+try {
+  const probe = path.join(DATA, '.write-test');
+  fs.writeFileSync(probe, 'ok');
+  fs.unlinkSync(probe);
+} catch (e) {
+  console.error('DATA_DIR is not writable:', DATA, e.message);
+}
 const log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
+let fbReady = false;
 
 // ---------------- state ----------------
 const state = {
@@ -214,8 +222,11 @@ async function route(req, res) {
     let body;
     try { body = JSON.parse((await readBody(req, 64e3)).toString('utf8') || '{}'); }
     catch { return json(res, 400, { error: 'bad json' }); }
-    try { return json(res, 200, { ok: true, draft: FB.applyBotCallback(body) }); }
-    catch (e) { return json(res, e.code && e.code < 600 ? e.code : 400, { error: e.message }); }
+    try {
+      const draft = FB.applyBotCallback(body);
+      await FB.flushPersist();
+      return json(res, 200, { ok: true, draft });
+    } catch (e) { return json(res, e.code && e.code < 600 ? e.code : 400, { error: e.message }); }
   }
 
   if (Auth.authEnabled()) {
@@ -460,55 +471,87 @@ async function route(req, res) {
       const which = ['x4', 'x36', 'all'].includes(body.which) ? body.which : 'all';
       return json(res, 200, await XSheet.refresh(which));
     }
+    if (p.startsWith('/api/fb') && !fbReady) return json(res, 503, { error: 'Drafts are still loading.' });
     if (p === '/api/fb' && req.method === 'GET') return json(res, 200, FB.snapshot());
     if (p === '/api/fb/refresh' && req.method === 'POST') {
-      return json(res, 200, await FB.refresh({ manual: true, pool: [...state.national, ...state.local, ...state.political, ...state.international] }));
+      const snap = await FB.refresh({ manual: true, pool: [...state.national, ...state.local, ...state.political, ...state.international] });
+      await FB.flushPersist();
+      return json(res, 200, snap);
     }
     if (p === '/api/fb/link' && req.method === 'POST') {
-      try { return json(res, 200, FB.createFromLink(await readJson(req))); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const out = FB.createFromLink(await readJson(req));
+        await FB.flushPersist();
+        return json(res, 200, out);
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/from-story' && req.method === 'POST') {
-      try { return json(res, 200, { draft: FB.createFromStory((await readJson(req)).id) }); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const draft = FB.createFromStory((await readJson(req)).id);
+        await FB.flushPersist();
+        return json(res, 200, { draft });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/from-news' && req.method === 'POST') {
       try {
         const b = await readJson(req);
-        return json(res, 200, { draft: FB.createFromNews(b.item || b) });
+        const draft = FB.createFromNews(b.item || b);
+        await FB.flushPersist();
+        return json(res, 200, { draft });
       } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/from-x' && req.method === 'POST') {
-      try { return json(res, 200, { draft: await FB.createFromX(await readJson(req)) }); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const draft = await FB.createFromX(await readJson(req));
+        await FB.flushPersist();
+        return json(res, 200, { draft });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/drafts/save' && req.method === 'POST') {
       const b = await readJson(req);
-      try { return json(res, 200, { draft: FB.updateDraft(b.id, b) }); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const draft = FB.updateDraft(b.id, b);
+        await FB.flushPersist();
+        return json(res, 200, { draft });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/drafts/regenerate' && req.method === 'POST') {
-      try { return json(res, 200, { draft: FB.regenerate((await readJson(req)).id) }); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const draft = FB.regenerate((await readJson(req)).id);
+        await FB.flushPersist();
+        return json(res, 200, { draft });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/drafts/source' && req.method === 'POST') {
       const b = await readJson(req);
-      try { return json(res, 200, await FB.addSource(b.id, b)); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const out = await FB.addSource(b.id, b);
+        await FB.flushPersist();
+        return json(res, 200, out);
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/drafts/image' && req.method === 'POST') {
       const b = await readJson(req);
-      try { return json(res, 200, { draft: FB.addImage(b.id, b.dataUrl) }); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const draft = FB.addImage(b.id, b.dataUrl);
+        await FB.flushPersist();
+        return json(res, 200, { draft });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/drafts/image-delete' && req.method === 'POST') {
       const b = await readJson(req);
-      try { return json(res, 200, { draft: FB.removeImage(b.id, b.imageId) }); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const draft = FB.removeImage(b.id, b.imageId);
+        await FB.flushPersist();
+        return json(res, 200, { draft });
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/drafts/delete' && req.method === 'POST') {
-      try { return json(res, 200, FB.removeDraft((await readJson(req)).id)); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const out = FB.removeDraft((await readJson(req)).id);
+        await FB.flushPersist();
+        return json(res, 200, out);
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/drafts/posted' && req.method === 'POST') {
       const b = await readJson(req);
@@ -524,12 +567,16 @@ async function route(req, res) {
             for (const id of ids) await Marks.set(id, b.posted !== false, title, b.account);
           }
         } catch { /* draft mark still saved */ }
+        await FB.flushPersist();
         return json(res, 200, result);
       } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     if (p === '/api/fb/restore' && req.method === 'POST') {
-      try { return json(res, 200, FB.restore(await readJson(req))); }
-      catch (e) { return json(res, e.code || 400, { error: e.message }); }
+      try {
+        const snap = FB.restore(await readJson(req));
+        await FB.flushPersist();
+        return json(res, 200, snap);
+      } catch (e) { return json(res, e.code || 400, { error: e.message }); }
     }
     return json(res, 404, { error: 'not found' });
   }
@@ -560,9 +607,16 @@ server.listen(cfg.port, cfg.host, () => {
   for (const n of setupNotices()) console.log('  ' + (n.level === 'warn' ? '! ' : '- ') + n.text);
   console.log('');
   Marks.init(DATA).then(() => XSheet.init(DATA)).then(() => FB.init(DATA)).then(() => {
+    fbReady = true;
     XSheet.start();
     FB.start(() => [...state.national, ...state.local, ...state.political, ...state.international]);
   }).catch(e => log('facebook init failed', e.message));
   refreshAll(true).catch(e => log('first refresh failed', e));
 });
 server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${cfg.port} is already in use. Change PORT in .env or close the other copy of the app.` : e); process.exit(1); });
+async function shutdown() {
+  try { await FB.flushPersist(); } catch { /* exiting */ }
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

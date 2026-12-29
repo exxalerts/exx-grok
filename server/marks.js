@@ -64,7 +64,15 @@ function loadEntry(id, raw) {
 
 // ---- tiny RESP client (one connection, commands queued in order) ----
 let sock = null, buf = Buffer.alloc(0), waiting = [];
-function encode(args) { return '*' + args.length + '\r\n' + args.map(a => { const s = String(a); return '$' + Buffer.byteLength(s) + '\r\n' + s + '\r\n'; }).join(''); }
+let connecting = null, chain = Promise.resolve();
+function encode(args) {
+  const parts = [Buffer.from('*' + args.length + '\r\n')];
+  for (const a of args) {
+    const b = Buffer.isBuffer(a) ? a : Buffer.from(String(a));
+    parts.push(Buffer.from('$' + b.length + '\r\n'), b, Buffer.from('\r\n'));
+  }
+  return Buffer.concat(parts);
+}
 function parse(b, i = 0) { // returns [value, nextIndex] or null if incomplete
   const nl = b.indexOf('\r\n', i); if (nl < 0) return null;
   const t = String.fromCharCode(b[i]), line = b.toString('utf8', i + 1, nl);
@@ -76,26 +84,70 @@ function parse(b, i = 0) { // returns [value, nextIndex] or null if incomplete
   return [new Error('bad reply'), b.length];
 }
 function connect() {
-  return new Promise((resolve, reject) => {
+  if (sock) return Promise.resolve();
+  if (connecting) return connecting;
+  connecting = new Promise((resolve, reject) => {
     const u = new URL(url);
     const opts = { host: u.hostname, port: Number(u.port) || 6379 };
     const s = u.protocol === 'rediss:' ? tls.connect({ ...opts, servername: u.hostname }) : net.connect(opts);
+    let settled = false;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      connecting = null;
+      if (err) reject(err); else resolve();
+    };
     s.setTimeout(15000, () => s.destroy(new Error('Key Value timeout')));
     s.once(u.protocol === 'rediss:' ? 'secureConnect' : 'connect', async () => {
       s.setTimeout(0); sock = s;
-      try { if (u.password) await cmd(u.username ? ['AUTH', decodeURIComponent(u.username), decodeURIComponent(u.password)] : ['AUTH', decodeURIComponent(u.password)]); resolve(); } catch (e) { reject(e); }
+      try {
+        if (u.password) await send(u.username ? ['AUTH', decodeURIComponent(u.username), decodeURIComponent(u.password)] : ['AUTH', decodeURIComponent(u.password)]);
+        done();
+      } catch (e) { done(e); }
     });
     s.on('data', d => {
       buf = Buffer.concat([buf, d]);
-      for (;;) { const r = parse(buf); if (!r) break; buf = buf.subarray(r[1]); const w = waiting.shift(); if (w) (r[0] instanceof Error ? w.reject(r[0]) : w.resolve(r[0])); }
+      for (;;) {
+        const r = parse(buf); if (!r) break;
+        buf = buf.subarray(r[1]);
+        const w = waiting.shift();
+        if (!w) continue;
+        clearTimeout(w.timer);
+        if (r[0] instanceof Error) w.reject(r[0]); else w.resolve(r[0]);
+      }
     });
-    const fail = e => { if (sock === s) sock = null; buf = Buffer.alloc(0); const w = waiting; waiting = []; w.forEach(x => x.reject(e || new Error('Key Value closed'))); reject(e); };
+    const fail = e => {
+      if (sock === s) sock = null;
+      buf = Buffer.alloc(0);
+      const w = waiting; waiting = [];
+      w.forEach(x => { clearTimeout(x.timer); x.reject(e || new Error('Key Value closed')); });
+      done(e || new Error('Key Value closed'));
+    };
     s.on('error', fail); s.on('close', () => fail(new Error('Key Value closed')));
+  });
+  return connecting;
+}
+function send(args) {
+  return new Promise((resolve, reject) => {
+    if (!sock) { reject(new Error('Key Value closed')); return; }
+    const w = { resolve, reject, timer: setTimeout(() => {
+      const i = waiting.indexOf(w);
+      if (i >= 0) waiting.splice(i, 1);
+      reject(new Error('Key Value timeout'));
+      try { sock?.destroy(); } catch { /* ignore */ }
+    }, 30000) };
+    waiting.push(w);
+    sock.write(encode(args));
   });
 }
 async function cmd(args) {
-  if (!sock) await connect();
-  return new Promise((resolve, reject) => { waiting.push({ resolve, reject }); sock.write(encode(args)); });
+  const run = chain.then(async () => {
+    if (!url) throw new Error('Key Value URL is not set');
+    if (!sock) await connect();
+    return send(args);
+  });
+  chain = run.catch(() => {});
+  return run;
 }
 
 // ---- store ----
@@ -177,11 +229,14 @@ export async function set(id, posted, title = '', account = '') {
   return null;
 }
 
+export const kvEnabled = () => !!url;
 export async function kvGet(key) {
   if (!url) return null;
-  try { const v = await cmd(['GET', key]); return v == null ? null : String(v); } catch { return null; }
+  const v = await cmd(['GET', key]);
+  return v == null ? null : String(v);
 }
 export async function kvSet(key, value) {
   if (!url) return false;
-  try { await cmd(['SET', key, String(value)]); return true; } catch { return false; }
+  await cmd(['SET', key, String(value)]);
+  return true;
 }
