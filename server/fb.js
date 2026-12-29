@@ -91,7 +91,7 @@ function publicStory(s) {
   };
 }
 function publicDraft(d) {
-  const { extra, botToken, botTokenExp, copyLocked, gen, ...rest } = d;
+  const { extra, botToken, botTokenExp, copyLocked, gen, lastRun, ...rest } = d;
   if (rest.posted) rest.posted = normalizePosted(rest.posted);
   return rest;
 }
@@ -539,44 +539,22 @@ function applyReadyGraphic(draft) {
   }
 }
 
-async function runSiteDraft(draft) {
-  if (botCopyReady(draft) || draft.copyLocked) return;
-  draft.writingWith = 'site';
+const BOT_MISS = "Grok Bot didn't finish this write-up. Tap Generate post to try again.";
+const BOT_OFF = "Grok Bot isn't connected.";
+
+function failBotDraft(draft, message) {
+  if (botCopyReady(draft)) return;
+  draft.status = 'error';
+  draft.error = message;
+  draft.writingWith = '';
   draft.updated = Date.now();
   save();
-  if (!has.ai) throw Object.assign(new Error('AI key missing.'), { code: 'NO_AI' });
-  const art = await readMaterial(draft);
-  if (botCopyReady(draft)) return;
-  rememberStory(draft, art);
-  applyImages(draft, art);
-  if (!art.ok) {
-    if (botCopyReady(draft)) return;
-    draft.status = 'error';
-    draft.error = art.error || 'Could not read the full source, so no write-up was saved.';
-    draft.writingWith = '';
-    draft.updated = Date.now();
-    save();
-    return;
-  }
-  const post = await AI.generateFacebookPost({
-    title: draft.source.title, src: draft.source.account || draft.source.src, url: draft.source.url,
-    kind: draft.source.kind || 'news', dateText: draft.source.dateText || '',
-    summary: draft.source.summary || '', notes: draft.notes || '', extra: draft.extra || '',
-  }, art);
-  if (botCopyReady(draft) || draft.copyLocked) return;
-  draft.headline = post.headline;
-  draft.body = post.body;
-  draft.words = post.words;
-  draft.status = 'ready';
-  draft.error = '';
-  draft.writer = 'site';
-  draft.writingWith = '';
-  applyReadyGraphic(draft);
 }
 
 async function tryBotDraft(draft) {
   if (!Bot.botConfigured()) return false;
   draft.writingWith = 'bot';
+  draft.lastRun = 'bot';
   draft.updated = Date.now();
   save();
   let art = {};
@@ -605,7 +583,7 @@ async function tryBotDraft(draft) {
   }
   const arrived = await waiting;
   if (botCopyReady(draft)) return true;
-  Bot.dropToken(draft.id);
+  // Keep the token after a timeout so a late callback can still land.
   if (!arrived) log('bot callback timed out', draft.id);
   return false;
 }
@@ -619,32 +597,28 @@ async function runDraft(draft) {
   draft.words = 0;
   draft.writer = '';
   draft.writingWith = '';
+  draft.lastRun = '';
   draft.copyLocked = false;
   draft.updated = Date.now();
   save();
   try {
     applyImages(draft, {});
+    if (!Bot.botConfigured()) {
+      failBotDraft(draft, BOT_OFF);
+      return;
+    }
     const wrote = await tryBotDraft(draft);
     if (wrote || botCopyReady(draft)) {
       draft.updated = Date.now();
       save();
       return;
     }
-    if (botCopyReady(draft)) return;
-    draft.writingWith = 'site';
-    draft.updated = Date.now();
-    save();
-    await runSiteDraft(draft);
+    failBotDraft(draft, BOT_MISS);
   } catch (e) {
     if (botCopyReady(draft)) return;
-    draft.status = 'error';
-    draft.error = e.code === 'NO_AI' ? e.message : (e.message || 'Write-up failed.');
-    draft.writingWith = '';
+    failBotDraft(draft, e.message || BOT_MISS);
     log('fb draft failed', draft.id, draft.error);
   }
-  if (botCopyReady(draft)) return;
-  draft.updated = Date.now();
-  save();
 }
 
 export function applyBotCallback({ draftId, token, headline, body } = {}) {
@@ -654,7 +628,9 @@ export function applyBotCallback({ draftId, token, headline, body } = {}) {
   const check = Bot.consumeToken(id, token);
   if (!check.ok) throw bad('Invalid callback token', 401);
   if (d.posted) throw bad('Draft is already posted', 409);
-  if (d.status !== 'generating' || d.writingWith !== 'bot') throw bad('Draft is not waiting for a write-up', 409);
+  const waitingForBot = d.status === 'generating' && d.writingWith === 'bot';
+  const lateBotError = d.status === 'error' && d.lastRun === 'bot';
+  if (!waitingForBot && !lateBotError) throw bad('Draft is not waiting for a write-up', 409);
   const head = cleanUserText(String(headline ?? '')).slice(0, 400);
   const text = cleanUserText(String(body ?? '')).slice(0, 8000);
   if (!head || !text) throw bad('Headline and body are required');
@@ -686,6 +662,7 @@ export function seedDraft(fields = {}) {
   if (fields.id) d.id = String(fields.id).slice(0, 40);
   d.status = fields.status || 'generating';
   d.writingWith = fields.writingWith || '';
+  d.lastRun = fields.lastRun || '';
   d.headline = fields.headline || '';
   d.body = fields.body || '';
   state.drafts.unshift(d);

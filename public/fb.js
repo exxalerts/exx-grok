@@ -272,7 +272,6 @@ function writerLabel(d) {
 }
 function writingNote(d) {
   if (d.writingWith === 'bot') return 'Writing with Grok Bot...';
-  if (d.writingWith === 'site') return 'Writing with the site generator...';
   return 'Generating write-up...';
 }
 
