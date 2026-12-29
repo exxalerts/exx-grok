@@ -401,6 +401,8 @@ async function readMaterial(draft) {
 
 function rememberStory(draft, art) {
   const story = state.stories.find(s => s.id === draft.storyId);
+  if (art?.title && (!draft.source.title || draft.source.title === 'Reading link…')) draft.source.title = art.title;
+  if (art?.description && !draft.source.summary) draft.source.summary = String(art.description).slice(0, 400);
   if (!story) return;
   if (art?.title && (!story.title || story.title === 'Reading link…')) story.title = art.title;
   if (art?.image && !story.image) story.image = art.image;
@@ -540,10 +542,70 @@ export function createFromLink({ url, text }) {
   return { draft: publicDraft(draft), story: publicStory(story) };
 }
 
+const HQ_MAKER_IDS = new Set(['collinhq', 'claytonhq', 'treyhq']);
+const HQ_MAKER_MODES = new Set(['dt', 'cr', 'tp']);
+
+function packMakerSrc(src) {
+  const u = String(src || '').slice(0, 900000);
+  if (!u || u.startsWith('blob:')) return '';
+  if (u.startsWith('data:image/') || u.startsWith('/') || /^https?:/i.test(u)) return u;
+  return '';
+}
+
+function packMakerPhoto(p) {
+  if (!p || typeof p !== 'object') return null;
+  const src = packMakerSrc(p.src);
+  if (!src) return null;
+  const photo = {
+    kind: p.kind === 'video' ? 'video' : 'image',
+    src,
+    fullPhoto: p.fullPhoto === true,
+  };
+  if (p.crop && typeof p.crop === 'object') {
+    photo.crop = {
+      zoom: Number(p.crop.zoom) || 1,
+      fx: Number(p.crop.fx) || 0,
+      fy: Number(p.crop.fy) || 0,
+      ax: Number(p.crop.ax) || 0,
+      ay: Number(p.crop.ay) || 0,
+    };
+  }
+  if (photo.kind === 'video') {
+    photo.muted = !!p.muted;
+    if (typeof p.trimStart === 'number' && Number.isFinite(p.trimStart)) photo.trimStart = p.trimStart;
+    if (typeof p.trimEnd === 'number' && Number.isFinite(p.trimEnd)) photo.trimEnd = p.trimEnd;
+  }
+  return photo;
+}
+
+function packMakerState(s) {
+  if (!s || typeof s !== 'object') return null;
+  const photos = (Array.isArray(s.photos) ? s.photos : []).slice(0, 4).map(packMakerPhoto).filter(Boolean);
+  const insetItems = (Array.isArray(s.inset?.items) ? s.inset.items : []).slice(0, 4).map(item => {
+    const photo = packMakerPhoto(item?.photo && typeof item.photo === 'object' ? { ...item, ...item.photo } : item);
+    if (!photo) return null;
+    return {
+      ...photo,
+      frame: typeof item?.frame === 'string' ? item.frame.slice(0, 12) : '4:5',
+      size: Number.isFinite(Number(item?.size)) ? Number(item.size) : 34,
+      cx: Number.isFinite(Number(item?.cx)) ? Number(item.cx) : 0.5,
+      cy: Number.isFinite(Number(item?.cy)) ? Number(item.cy) : 0.5,
+    };
+  }).filter(Boolean);
+  const state = {
+    type: 'exx-maker-sync:v1',
+    text: String(s.text || '').slice(0, 400),
+    aspect: s.aspect === '1:1' ? '1:1' : '4:5',
+    photos,
+    inset: { enabled: !!(s.inset?.enabled && insetItems.length), items: insetItems },
+  };
+  return JSON.stringify(state).length <= 1800000 ? state : { ...state, photos: photos.map(p => p.src.startsWith('data:') ? { ...p, src: '' } : p).filter(p => p.src) };
+}
+
 function packGraphic(g) {
   if (!g || typeof g !== 'object') return null;
   const zoom = n => Math.min(400, Math.max(50, Number(n) || 100));
-  return {
+  const packed = {
     layout: ['auto', 'single', 'split', 'triple', 'quad', 'breaking'].includes(g.layout) ? g.layout : 'auto',
     autoFit: g.autoFit !== false,
     headlineSize: Math.min(130, Math.max(40, Number(g.headlineSize) || 105)),
@@ -559,6 +621,13 @@ function packGraphic(g) {
       panY: Number(p?.panY) || 0,
     })).filter(p => /^https?:/i.test(p.url) || p.url.startsWith('data:image/')),
   };
+  const maker = String(g.maker || '');
+  if (HQ_MAKER_IDS.has(maker)) packed.maker = maker;
+  const makerMode = String(g.makerMode || '');
+  if (HQ_MAKER_MODES.has(makerMode)) packed.makerMode = makerMode;
+  const makerState = packMakerState(g.makerState);
+  if (makerState) packed.makerState = makerState;
+  return packed;
 }
 
 export function updateDraft(id, patch) {

@@ -112,7 +112,7 @@ function writeLocal() {
   try {
     const drafts = S.drafts.map(d => ({
       ...d,
-      graphic: d.graphic ? { ...d.graphic, preview: '', thumb: (d.graphic.thumb || '').length > 60000 ? '' : d.graphic.thumb, photos: (d.graphic.photos || []).filter(p => p.url && !String(p.url).startsWith('data:')) } : null,
+      graphic: d.graphic ? { ...d.graphic, preview: '', thumb: (d.graphic.thumb || '').length > 60000 ? '' : d.graphic.thumb, photos: (d.graphic.photos || []).filter(p => p.url && !String(p.url).startsWith('data:')), makerState: compactLocalMakerState(d.graphic.makerState) } : null,
       images: (d.images || []).filter(i => i.url && !String(i.url).startsWith('data:')),
     }));
     localStorage.setItem(LS, JSON.stringify({ drafts, siteMarks: S.siteMarks || {} }));
@@ -276,7 +276,7 @@ function draftCard(d) {
       h('textarea', { class: 'src-box', rows: '2', 'data-field': 'source', placeholder: 'Link or article text' })),
     h('button', { type: 'button', class: 'btn btn-strong', 'data-fb-act': 'addsrc', 'data-id': d.id }, 'Add'),
     photoRow(d),
-    (d.graphic?.thumb || d.graphic?.preview) ? h('button', { type: 'button', class: 'g-thumb', 'data-fb-act': 'preview-graphic', 'data-id': d.id, title: 'View saved graphic' }, h('img', { src: d.graphic.preview || d.graphic.thumb, alt: 'Saved graphic' })) : null,
+    (d.graphic?.thumb || d.graphic?.preview) ? h('button', { type: 'button', class: 'g-thumb', 'data-fb-act': 'edit-graphic', 'data-id': d.id }, h('img', { src: d.graphic.preview || d.graphic.thumb, alt: '' })) : null,
     h('div', { class: 'draft-actions' },
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-fb-act': 'save', 'data-id': d.id }, 'Save edits'),
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-fb-act': 'regen', 'data-id': d.id, disabled: gen }, 'Regenerate'),
@@ -289,13 +289,27 @@ function draftCard(d) {
   return el;
 }
 
+function photoDelBtn(d, im) {
+  return h('button', {
+    type: 'button',
+    class: 'photo-x',
+    'data-fb-act': 'delphoto',
+    'data-id': d.id,
+    'data-img': im.id,
+    'aria-label': 'Delete photo',
+    title: 'Delete photo',
+  }, '×');
+}
+
 function photoRow(d) {
   const row = h('div', { class: 'thumb-row' });
   for (const im of d.images || []) {
     const on = (d.picked || []).includes(im.id);
-    const b = h('button', { type: 'button', class: on ? 'on' : '', 'data-fb-act': 'pick', 'data-id': d.id, 'data-img': im.id }, h('img', { src: imgSrc(im.url), alt: '' }));
-    b.querySelector('img').addEventListener('error', () => b.remove());
-    row.append(b);
+    const tile = h('div', { class: 'thumb-tile' },
+      h('button', { type: 'button', class: on ? 'thumb-pick on' : 'thumb-pick', 'data-fb-act': 'pick', 'data-id': d.id, 'data-img': im.id }, h('img', { src: imgSrc(im.url), alt: '' })),
+      photoDelBtn(d, im));
+    tile.querySelector('img').addEventListener('error', () => tile.remove());
+    row.append(tile);
   }
   const file = h('input', { type: 'file', accept: 'image/*', 'data-field': 'file', 'aria-label': 'Attach a photo' });
   row.append(file);
@@ -312,7 +326,7 @@ function paintCount(card) {
 }
 
 function draftMediaKey(d) {
-  return [(d.images || []).map(i => i.id).join(','), (d.picked || []).join(','), d.graphic?.preview || d.graphic?.thumb ? '1' : '0', (d.graphic?.preview || d.graphic?.thumb || '').length].join('|');
+  return [(d.images || []).map(i => i.id).join(','), (d.picked || []).join(','), d.graphic?.preview || d.graphic?.thumb ? '1' : '0', (d.graphic?.preview || d.graphic?.thumb || '').length, d.graphic?.maker || '', d.graphic?.makerState?.text || '', d.updated || 0].join('|');
 }
 
 function renderDrafts() {
@@ -325,9 +339,10 @@ function renderDrafts() {
   for (const d of active) {
     const el = grid.querySelector(`[data-draft="${CSS.escape(d.id)}"]`);
     const focused = el && el.contains(document.activeElement);
+    const typing = focused && /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '');
     const media = draftMediaKey(d);
     if (!el) grid.append(draftCard(d));
-    else if ((el.dataset.status !== d.status || el.dataset.media !== media) && !focused) el.replaceWith(draftCard(d));
+    else if ((el.dataset.status !== d.status || el.dataset.media !== media) && !typing) el.replaceWith(draftCard(d));
     else if (!focused && el.dataset.status === 'ready' && d.status === 'ready') {
       const agoEl = el.querySelector('.draft-ago');
       if (agoEl) agoEl.textContent = ago(d.created);
@@ -643,7 +658,8 @@ const HQ_MAKERS = [
   { id: 'claytonhq', label: 'ClaytonHQ', src: '/makers/claytonhq.html' },
   { id: 'treyhq', label: 'TreyHQ', src: '/makers/treyhq.html' },
 ];
-const gm = { draftId: null, makerId: '', headline: '', photos: [], ready: false, sourceId: 'exx-parent' };
+const gm = { draftId: null, makerId: '', headline: '', photos: [], ready: false, sourceId: 'exx-parent', restore: null, makerMode: '', stateWait: null };
+const MAKER_SHELL_KEYS = { collinhq: 'collin-hq-graphic-maker:shell', claytonhq: 'clayton-hq-graphic-maker:shell' };
 
 function makerPhotoSrc(url) {
   const u = String(url || '');
@@ -657,7 +673,75 @@ function pickedPhotoUrls(d) {
   const list = (d.images || []).filter(i => !picked.size || picked.has(i.id));
   return (list.length ? list : (d.images || [])).map(i => i.url).filter(Boolean).slice(0, 4);
 }
+function makerPhotoPayload(src, extra = {}) {
+  const photo = { kind: extra.kind === 'video' ? 'video' : 'image', src: makerPhotoSrc(src) };
+  if (extra.fullPhoto === true) photo.fullPhoto = true;
+  if (extra.crop && typeof extra.crop === 'object') photo.crop = extra.crop;
+  if (photo.kind === 'video') {
+    photo.muted = !!extra.muted;
+    if (typeof extra.trimStart === 'number') photo.trimStart = extra.trimStart;
+    if (typeof extra.trimEnd === 'number') photo.trimEnd = extra.trimEnd;
+  }
+  return photo;
+}
+function compactLocalMakerState(state) {
+  if (!state || typeof state !== 'object') return null;
+  const photos = (Array.isArray(state.photos) ? state.photos : []).map(p => {
+    const src = String(p?.src || '');
+    if (!src || src.startsWith('data:') || src.startsWith('blob:')) return null;
+    return p;
+  }).filter(p => p?.src);
+  return { ...state, photos };
+}
+function packClientMakerPhoto(p, fallbackSrc) {
+  if (!p || typeof p !== 'object') return fallbackSrc ? makerPhotoPayload(fallbackSrc) : null;
+  let src = String(p.src || '');
+  if (!src || src.startsWith('blob:')) src = String(fallbackSrc || '');
+  if (!src) return null;
+  return makerPhotoPayload(src, p);
+}
+function packClientMakerState(raw, fallbackPhotos = []) {
+  const photosIn = Array.isArray(raw?.photos) ? raw.photos : [];
+  const photos = (photosIn.length ? photosIn : fallbackPhotos.map(src => ({ src }))).slice(0, 4)
+    .map((p, i) => packClientMakerPhoto(p, fallbackPhotos[i]))
+    .filter(p => p?.src);
+  const insetItems = (Array.isArray(raw?.inset?.items) ? raw.inset.items : []).slice(0, 4).map(item => {
+    const photo = packClientMakerPhoto(item?.photo && typeof item.photo === 'object' ? { ...item, ...item.photo } : item);
+    if (!photo) return null;
+    return {
+      ...photo,
+      frame: typeof item?.frame === 'string' ? item.frame : '4:5',
+      size: Number.isFinite(Number(item?.size)) ? Number(item.size) : 34,
+      cx: Number.isFinite(Number(item?.cx)) ? Number(item.cx) : 0.5,
+      cy: Number.isFinite(Number(item?.cy)) ? Number(item.cy) : 0.5,
+    };
+  }).filter(Boolean);
+  const state = {
+    type: 'exx-maker-sync:v1',
+    text: String(raw?.text || gm.headline || '').slice(0, 400),
+    aspect: raw?.aspect === '1:1' ? '1:1' : '4:5',
+    photos,
+    inset: { enabled: !!(raw?.inset?.enabled && insetItems.length), items: insetItems },
+  };
+  if (JSON.stringify(state).length > 1600000) {
+    state.photos = state.photos.map((p, i) => p.src.startsWith('data:') && fallbackPhotos[i] ? { ...p, src: makerPhotoSrc(fallbackPhotos[i]) } : p);
+  }
+  return state;
+}
 function graphicPayload() {
+  if (gm.restore) {
+    const restored = packClientMakerState(gm.restore, gm.photos);
+    return {
+      ...restored,
+      sourceId: gm.sourceId,
+      ts: Date.now(),
+      photos: restored.photos.map(p => makerPhotoPayload(p.src, p)),
+      inset: {
+        enabled: !!restored.inset?.enabled,
+        items: (restored.inset?.items || []).map(item => ({ ...makerPhotoPayload(item.src, item), frame: item.frame, size: item.size, cx: item.cx, cy: item.cy })),
+      },
+    };
+  }
   return {
     type: 'exx-maker-sync:v1',
     sourceId: gm.sourceId,
@@ -682,7 +766,10 @@ function onMakerMessage(e) {
   if (data.type === 'exx-maker-ready') {
     gm.ready = true;
     postToMaker();
+    applyMakerMode();
     enhanceMakerDeletes();
+  } else if (data.type === 'exx-maker-sync:v1' && gm.stateWait) {
+    gm.stateWait(data);
   }
 }
 function ensureGraphicUi() {
@@ -722,6 +809,8 @@ function ensureGraphicUi() {
     dlg.querySelector('#hqMakerPhotos').addEventListener('click', async e => {
       const btn = e.target.closest('[data-del-img]');
       if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
       try { await deleteDraftPhoto(btn.dataset.id, btn.dataset.delImg); }
       catch (err) { toast(err.message || 'Could not delete photo'); }
     });
@@ -729,6 +818,8 @@ function ensureGraphicUi() {
       const frame = makerFrame();
       if (frame) frame.removeAttribute('src');
       gm.ready = false;
+      gm.restore = null;
+      gm.stateWait = null;
     });
     window.addEventListener('message', onMakerMessage);
   }
@@ -739,7 +830,46 @@ function openMaker(d) {
   gm.draftId = d.id;
   gm.headline = d.headline || d.source?.title || '';
   gm.photos = pickedPhotoUrls(d);
+  gm.restore = null;
+  gm.makerMode = '';
   qs('#graphicPickDlg').showModal();
+}
+function openAttachedGraphic(d) {
+  if (!d) return;
+  const makerId = d.graphic?.maker;
+  const maker = HQ_MAKERS.find(m => m.id === makerId);
+  if (maker && d.graphic?.makerState) {
+    ensureGraphicUi();
+    gm.draftId = d.id;
+    gm.restore = d.graphic.makerState;
+    gm.makerMode = d.graphic.makerMode || '';
+    gm.headline = d.graphic.makerState.text || d.headline || d.source?.title || '';
+    const fromState = (d.graphic.makerState.photos || []).map(p => canonPhotoUrl(p.src)).filter(Boolean);
+    gm.photos = fromState.length ? fromState : pickedPhotoUrls(d);
+    launchHqMaker(maker.id);
+    return;
+  }
+  openMaker(d);
+}
+function primeMakerMode(makerId, mode) {
+  const key = MAKER_SHELL_KEYS[makerId];
+  if (!key || !mode) return;
+  try {
+    if (makerId === 'collinhq') localStorage.setItem(key, mode === 'tp' ? 'tp' : 'dt');
+    if (makerId === 'claytonhq') localStorage.setItem(key, mode === 'tp' ? 'tp' : 'cr');
+  } catch { /* private mode */ }
+}
+function makerMode() {
+  const doc = makerFrame()?.contentDocument;
+  const on = doc?.querySelector('[data-mode][aria-selected="true"]');
+  return String(on?.dataset?.mode || gm.makerMode || '');
+}
+function applyMakerMode() {
+  const mode = gm.makerMode;
+  if (!mode) return;
+  const doc = makerFrame()?.contentDocument;
+  const tab = doc?.querySelector(`[data-mode="${CSS.escape(mode)}"]`);
+  if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
 }
 function launchHqMaker(id) {
   const maker = HQ_MAKERS.find(m => m.id === id);
@@ -747,13 +877,14 @@ function launchHqMaker(id) {
   ensureGraphicUi();
   gm.makerId = maker.id;
   gm.ready = false;
+  primeMakerMode(maker.id, gm.makerMode);
   const dlg = qs('#hqMakerDlg');
   dlg.querySelector('#hqMakerTitle').textContent = maker.label;
   const frame = makerFrame();
   frame.title = maker.label + ' Graphic Maker';
   frame.onload = () => {
-    setTimeout(() => { if (!gm.ready) postToMaker(); }, 500);
-    setTimeout(() => enhanceMakerDeletes(), 700);
+    setTimeout(() => { if (!gm.ready) { postToMaker(); applyMakerMode(); } }, 500);
+    setTimeout(() => { applyMakerMode(); enhanceMakerDeletes(); }, 700);
   };
   frame.src = maker.src;
   renderMakerPhotos();
@@ -782,21 +913,59 @@ function renderMakerPhotos() {
   box.hidden = !photos.length;
   box.replaceChildren(...photos.map(im => h('div', { class: 'hq-maker-photo' },
     h('img', { src: imgSrc(im.url), alt: '' }),
-    h('button', { type: 'button', class: 'btn hq-photo-del', 'data-del-img': im.id, 'data-id': d.id }, 'Delete'))));
+    h('button', {
+      type: 'button',
+      class: 'photo-x',
+      'data-del-img': im.id,
+      'data-id': d.id,
+      'aria-label': 'Delete photo',
+      title: 'Delete photo',
+    }, '×'))));
+}
+function dropDraftPhotoLocal(d, imageId) {
+  const img = (d.images || []).find(i => i.id === imageId);
+  d.images = (d.images || []).filter(i => i.id !== imageId);
+  d.picked = (d.picked || []).filter(x => x !== imageId);
+  if (img) {
+    d.removedImages = [...new Set([...(d.removedImages || []), img.url].filter(Boolean))].slice(-24);
+    if (d.graphic?.photos) d.graphic.photos = d.graphic.photos.filter(p => p.url !== img.url);
+  }
+  return img;
+}
+function refreshMakerAfterPhotoDelete(draftId) {
+  if (gm.draftId !== draftId) return;
+  const d = draftById(draftId);
+  gm.photos = pickedPhotoUrls(d);
+  renderMakerPhotos();
+  if (gm.ready) postToMaker();
+  enhanceMakerDeletes();
 }
 async function deleteDraftPhoto(draftId, imageId) {
   const d = draftById(draftId);
   if (!d) return;
-  const img = (d.images || []).find(i => i.id === imageId);
-  const r = await api('/api/fb/drafts/image-delete', { method: 'POST', body: { id: draftId, imageId } });
-  upsert(r.draft);
-  if (gm.draftId === draftId) {
-    gm.photos = pickedPhotoUrls(r.draft);
-    renderMakerPhotos();
-    if (gm.ready) postToMaker();
-    enhanceMakerDeletes();
+  const snapshot = {
+    images: [...(d.images || [])],
+    picked: [...(d.picked || [])],
+    removedImages: [...(d.removedImages || [])],
+    graphic: d.graphic ? { ...d.graphic, photos: [...(d.graphic.photos || [])] } : d.graphic,
+  };
+  const img = dropDraftPhotoLocal(d, imageId);
+  if (document.activeElement?.classList?.contains('photo-x')) document.activeElement.blur();
+  writeLocal();
+  renderDrafts();
+  refreshMakerAfterPhotoDelete(draftId);
+  try {
+    const r = await api('/api/fb/drafts/image-delete', { method: 'POST', body: { id: draftId, imageId } });
+    upsert(r.draft);
+    refreshMakerAfterPhotoDelete(draftId);
+    toast(img ? 'Photo deleted' : 'Photo removed');
+  } catch (err) {
+    Object.assign(d, snapshot);
+    writeLocal();
+    renderDrafts();
+    refreshMakerAfterPhotoDelete(draftId);
+    throw err;
   }
-  toast(img ? 'Photo deleted' : 'Photo removed');
 }
 let enhancingDeletes = false;
 function enhanceMakerDeletes() {
@@ -853,20 +1022,22 @@ function makerHeadline() {
 function canvasJpeg(canvas, quality) {
   return canvas.toDataURL('image/jpeg', quality);
 }
-function openGraphicPreview(d) {
-  const src = d?.graphic?.preview || d?.graphic?.thumb;
-  if (!src) { toast('No saved graphic yet'); return; }
-  qs('#graphicPreviewDlg')?.remove();
-  const dlg = h('dialog', { id: 'graphicPreviewDlg', class: 'dlg graphic-preview-dlg' },
-    h('div', { class: 'dlg-inner' },
-      h('div', { class: 'dlg-title' },
-        h('h3', {}, 'Saved graphic'),
-        h('button', { type: 'button', class: 'btn btn-ghost', id: 'graphicPreviewClose' }, 'Close')),
-      h('img', { class: 'graphic-preview-img', src, alt: 'Saved graphic' })));
-  document.body.append(dlg);
-  dlg.querySelector('#graphicPreviewClose').onclick = () => dlg.close();
-  dlg.addEventListener('close', () => dlg.remove());
-  dlg.showModal();
+function requestMakerState() {
+  return new Promise(resolve => {
+    const win = makerFrame()?.contentWindow;
+    if (!win) { resolve(null); return; }
+    let done = false;
+    const finish = state => {
+      if (done) return;
+      done = true;
+      gm.stateWait = null;
+      resolve(state && typeof state === 'object' ? state : null);
+    };
+    gm.stateWait = finish;
+    try { win.postMessage({ type: 'exx-maker-request-state' }, location.origin); }
+    catch { finish(null); }
+    setTimeout(() => finish(null), 2000);
+  });
 }
 function downloadHqGraphic() {
   try {
@@ -885,7 +1056,10 @@ async function attachHqGraphic() {
   try {
     const canvas = makerCanvas();
     if (!canvas) throw new Error('Graphic is still loading');
-    const headline = makerHeadline();
+    const live = await requestMakerState();
+    const headline = String(live?.text || makerHeadline() || '').trim();
+    const makerState = packClientMakerState(live || { text: headline, photos: gm.photos.map(src => ({ src })) }, gm.photos);
+    const mode = makerMode();
     const thumbCanvas = document.createElement('canvas');
     thumbCanvas.width = 216;
     thumbCanvas.height = Math.max(1, Math.round(216 * canvas.height / canvas.width));
@@ -895,11 +1069,15 @@ async function attachHqGraphic() {
     if (preview.length > 900000) preview = canvasJpeg(canvas, 0.72);
     if (preview.length > 900000) preview = canvasJpeg(canvas, 0.55);
     d.headline = headline || d.headline;
+    const photoUrls = (makerState.photos || []).map(p => canonPhotoUrl(p.src)).filter(Boolean);
     d.graphic = {
       layout: 'auto', autoFit: true, headlineSize: 105, watermark: true, custom: true, active: 0,
-      photos: gm.photos.map(url => ({ url, zoom: 100, panX: 0, panY: 0 })),
+      photos: (photoUrls.length ? photoUrls : gm.photos).map(url => ({ url, zoom: 100, panX: 0, panY: 0 })),
       thumb,
       preview: preview.length <= 900000 ? preview : thumb,
+      maker: gm.makerId,
+      makerMode: mode,
+      makerState,
     };
     const saved = await api('/api/fb/drafts/save', { method: 'POST', body: { id: d.id, headline: d.headline, body: d.body, graphic: d.graphic } });
     upsert(saved.draft);
@@ -931,7 +1109,7 @@ document.addEventListener('click', async e => {
         if (r?.siteMarks) S.siteMarks = r.siteMarks;
         writeLocal(); renderDrafts(); renderPostedBtn(); renderStories(); if (S.sheet) renderSheet(); toast('Draft deleted');
       } else if (act === 'graphic') openMaker(draftById(id));
-      else if (act === 'preview-graphic') openGraphicPreview(draftById(id));
+      else if (act === 'edit-graphic') openAttachedGraphic(draftById(id));
       else if (act === 'addsrc') {
         const card = b.closest('[data-draft]');
         const text = card.querySelector('[data-field="source"]').value.trim();
@@ -947,6 +1125,10 @@ document.addEventListener('click', async e => {
         if (!d.graphic?.custom) d.graphic = null;
         b.classList.toggle('on');
         api('/api/fb/drafts/save', { method: 'POST', body: { id, picked: d.picked } }).catch(() => {});
+      } else if (act === 'delphoto') {
+        e.preventDefault();
+        e.stopPropagation();
+        await deleteDraftPhoto(id, b.dataset.img);
       } else if (act === 'posted-open') openPosted(draftById(id));
     } catch (err) { toast(err.message || 'Something went wrong'); }
     return;

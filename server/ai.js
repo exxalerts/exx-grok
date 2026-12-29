@@ -1,7 +1,7 @@
 // AI writing via any OpenAI-compatible Chat Completions API (xAI by default).
 import { cfg, has } from './env.js';
 import { STYLE_FINDINGS, SHORT_EXAMPLES, LONG_EXAMPLES, RULES_SHORT, RULES_LONG, CENSOR } from './style.js';
-import { finishPost, fbNeedsRewrite } from './fbstyle.js';
+import { finishPost, fbNeedsRewrite, parseFacebookDraft } from './fbstyle.js';
 
 export async function chat(messages, opts = {}) {
   // xAI sometimes answers 429 "at capacity" or 503 for a few seconds: wait and try twice more before giving up.
@@ -382,106 +382,108 @@ ${list.map((c, i) => `${i} | ${c.title} | ${c.volume || '—'} | ${c.news || ''}
 
 // ---- American Patriot News long Facebook posts (story voice, not the X house style) ----
 export const FB_SYSTEM = `You write Facebook posts for the American Patriot News page.
-Voice: a storyteller talking to a friend. Compact, animated, conversational. Never a wire-service lead, never a news summary, never corporate, never AI-sounding.
+Voice: a storyteller talking to a friend. Compact, animated, conversational. Never a wire-service lead, never a news summary, never a dry recap of an X post, never corporate, never AI-sounding.
 Tell the story in short paragraphs a phone reader can swipe through. Each paragraph should pull the reader into the next.
+Line 1 is a concrete hook headline in sentence case, with 1 or 2 ALL-CAPS emphasis words where they punch.
 You only use facts from the material. You never invent names, ages, numbers, quotes, or outcomes.
-Reply with JSON only.`;
+Always censor cuss words, sexual words, and sensitive words with asterisks in the headline and every paragraph, including inside direct quotes. Keep the rest of each word and the original capitalization: s*x, s*xual, s*xually, s*xuality, s*xes, sh*t, sh*tty, bullsh*t, f*ck, f*cking, f*cked, f*cker, motherf*cker, r*pe, r*ped, r*ping, r*pist, r*pists, b*tch, b*tches, b*tching, b*tchy, p*rn, p*rno, p*rnography, p*rnographic, su*cide, su*cidal, a*shole, d*ck, p*ssy, c*nt, wh*re, sl*t, pr*stitute, pr*stitution, ped*phile, mol*st, mol*sted, mol*station, and similar words of that kind.
+Write the post as plain text: hook headline on line 1, a blank line, then short paragraphs separated by blank lines.`;
 
-export const FB_EXAMPLES = `EXAMPLE (match the voice, pacing, and paragraph rhythm, never the facts):
-Zohran Mamdani promised a cheaper New York, and the federal numbers just BLEW UP that pitch
+export const FB_EXAMPLES = `EXAMPLE (match the voice, pacing, turning points, and punch, never the facts):
+Smugglers covered a 40-foot boat in Christmas lights to sneak 19 people into California, and the Coast Guard saw RIGHT through it
 
-Zohran Mamdani won City Hall on one big promise: he was going to make New York City affordable again. Working families expected some relief.
+Hours before San Diego's holiday boat parade was set to light up the harbor on December 13, a 40-foot vessel cruised toward the coast off Point Loma covered in Christmas lights.
 
-Then the federal numbers came out.
+To anyone glancing from shore, it looked like just another festive entry getting ready for the show.
 
-Bureau of Labor Statistics figures from December 2025 through November 2026 show prices in the New York metro area rose 4.5 percent, compared to 3.7 percent nationwide. That is 21 percent faster than the rest of the country since he took office.
+The U.S. Coast Guard was not fooled.
 
-And the deeper you look, the worse it gets.
+Crews intercepted the decorated boat off Point Loma and boarded it before it ever reached the harbor. Inside, they found 19 illegal immigrants packed aboard.
 
-Core inflation, which leaves out food and energy, ran 4 percent locally against 2.9 percent nationwide. That is 38 percent faster than the U.S. average.
+"They were attempting to blend into a holiday boat parade," the Department of Homeland Security said on X.
 
-Transportation surged 13.4 percent compared to 7 percent nationally. Shelter climbed 3.8 percent against 3.3 percent, and food rose 3.6 percent against 2.8 percent. Local prices had already been outpacing the nation for years before Mamdani arrived, yet the squeeze keeps rolling on.
+Every single one of the 19 people on board was arrested.
 
-So what is the mayor's fix?
+And that boat was not an isolated case.
 
-On Dec. 8, he pushed a tax hike on millionaires and billionaires to raise more than $8 billion a year for free child care, free buses, and affordable housing. "It's time to tax the rich, cut the costs of working New Yorkers," he said.
+Between December 1 and December 15 alone, the Coast Guard apprehended 67 illegal migrants across multiple interdictions off Southern California, handing all 67 over to Border Patrol custody.
 
-That plan still needs Gov. Kathy Hochul's sign-off, and the report covering his full first year drops Jan. 13.
+Lt. Cmdr. Ellis James called maritime smuggling "inherently dangerous," saying Coast Guard crews stay focused on disrupting those operations, enforcing the law, and "safeguarding lives at sea."
 
-Until then, New Yorkers are still paying more for the cheaper city they were promised.
+Coast Guard Capt. Jason Hagen has warned that tighter enforcement on land pushes cartels out onto the water, noting, "there is no border wall in the ocean."
 
-EXAMPLE:
-Amazon is warning that a New York delivery bill could COST 5,000 jobs
-
-New Yorkers still count on those Amazon vans showing up at the door. That daily habit is now sitting under a City Hall fight.
-
-Then the council vote landed.
-
-The Delivery Protection Act passed 41 to 8. Mayor Zohran Mamdani has promised to sign it.
-
-The bill targets how Amazon gets packages across the city. Last mile delivery sites would need a city license, and Amazon could no longer control the contractor firms that drive its branded vans the way it does now.
-
-Under the revised plan, Amazon has four choices. It can hire drivers directly, use established carriers, rely on gig workers through Flex, or keep partners only if those firms truly run on their own.
-
-CEO Andy Jassy warned the rules would also bar Amazon from having a say in driver pay. He said a city agency could suspend operations over rules he called "so vague."
-
-Then came the threat New Yorkers were waiting on.
-
-Jassy said Amazon will "almost surely" move its delivery operations out of the city if the bill becomes law. Amazon said it "won't make economic, practical, or safety sense to serve New York City from inside the city any longer."
-
-Amazon says 5,000 workers could lose their jobs. More than 40 small businesses could be hurt, with a possible fee of up to about $5 per order.
-
-If Mamdani signs, the delivery network New Yorkers use every day could walk out with those jobs.
+This time, though, a string of Christmas lights was not enough to slip past the Coast Guard.
 
 EXAMPLE:
-Brooke Rollins was BLOCKED from sending Christian holiday emails, and she is taking the fight higher
+House voted to OVERRULE Trump on the release of the Epstein files!
 
-USDA staff opened official holiday notes that talked about Jesus the way a church bulletin would. Some workers said that crossed a line.
+President Trump had just said no.
 
-Then the lawsuit came.
+With one veto, he tried to stop the Epstein Files Transparency Act II from becoming law and keep those files from moving forward.
 
-In May, the National Federation of Federal Employees and several multifaith and nonreligious employees sued. They accused Rollins of promoting Christianity to workers under her.
+On Capitol Hill, that is usually where a bill dies. Overriding a president takes two thirds of the House, a bar so high that most efforts never even get close.
 
-She had sent Christmas and Easter messages calling Jesus Christ "our Savior" and "our risen Lord."
+This one did not just clear it. It blew past it.
 
-Then a federal judge stepped in.
+Lawmakers from both parties lined up on the same side, turning what looked like a final block into a fast and very public fight over transparency.
 
-In November, U.S. District Judge Trina Thompson issued a preliminary injunction. It bars Rollins from using her official email to send religious messages.
+Then the vote came in, 415 to 5, only hours after Trump blocked it.
 
-Thompson said the emails likely violated the First Amendment's Establishment Clause. Last week she refused to pause that order during the appeal.
+That margin tells the story. Five votes against, hundreds for, and a clear message that the House was not willing to let the veto stand.
 
-Rollins says she forced nothing on anyone.
+The override now puts the pressure squarely on what happens next for the Epstein files, and whether the push for release keeps moving despite the president's objection.
 
-"I'm not forcing anyone to go to church with me. I'm not forcing people to bring their Bibles to work. Like, this is just me thanking God, thanking USDA, thanking America for all of our blessings," Rollins said.
+EXAMPLE:
+Xi Jinping makes unexpected move and stays to have a SECOND DINNER with Trump!
 
-Now she is not backing down.
+President Trump shared the update himself, and the detail that stood out was not something on a formal schedule.
 
-"We're on our way for a stay and up to the Supreme Court, and we'll see what happens. But I'm very proud. I would do it again, and we'll continue to," Rollins said.
+This was supposed to be a visit with a clear ending. Xi Jinping comes to Florida, the two leaders meet face to face, and then the Chinese leader heads back home.
 
-She called the fight an honor, and the next stop is a court that can settle it for good.`;
+Trump said that is exactly what he expected to happen. He figured Xi would want to get on a plane and fly back to China.
 
-export const FB_RULES = `Write ONE Facebook post as JSON: {"headline":"...","paragraphs":["..."]}
+It would have been the normal move, and nobody would have thought twice about it.
+
+But that is not how tonight is ending.
+
+Xi agreed to stay for a second dinner with Trump tonight in Florida, adding more time together after the visit could have already been over.
+
+That is why this matters. Leaders at this level do not add hours to a trip like this for no reason. Extra time at the table means more conversation, more direct talk, and a visit that is lasting longer than even Trump expected.
+
+He could have flown home. He chose to stay for dinner instead.`;
+
+export const FB_RULES = `Write ONE Facebook post as plain text.
+Line 1 is the hook headline. Then a blank line. Then 8 to 12 short paragraphs, each separated by a blank line.
 Rules:
 - Total length 150 to 300 words, sweet spot 175 to 245, counting the headline.
-- 8 to 12 very short paragraphs after the headline. Each paragraph is 1 or 2 sentences, roughly 8 to 25 words per sentence. Separate paragraphs with blank lines. No walls of text.
-- Line 1 is one original, concrete hook headline. Never copy the source headline. Sentence case: capitalize the first word, proper names, and acronyms only. Never capitalize every word. Use 1 or 2 ALL-CAPS emphasis words where they punch (BLEW, COST, BLOCKED, LOSE). Avoid vague teaser hooks like "HOLD ON!" or "ARE YOU SERIOUS!?".
-- This is a STORY, not a news article. Paragraph 2 is the opening beat. NEVER open with an inverted-pyramid news lead ("On Friday...", "Officials announced...", "The City Council voted...", "Agriculture Secretary X sent..."). Open by setting a scene, a human stake, or an expectation that is about to be flipped.
-- Tell the story in chronological order so each paragraph pulls the reader into the next. Include 2 to 3 short, one-sentence turning-point paragraphs that shift momentum (e.g. "Then the federal numbers came out.", "And the deeper you look, the worse it gets.", "So what is the mayor's fix?", "Then came the twist.", "Now that is over.").
+- 8 to 12 very short paragraphs after the headline. Each paragraph is 1 or 2 sentences. Separate paragraphs with blank lines. No walls of text.
+- Line 1 is one original, concrete hook headline. Never copy the source headline. Sentence case: capitalize the first word, proper names, and acronyms only. Never capitalize every word. ALWAYS use 1 or 2 ALL-CAPS emphasis words where they punch (RIGHT, OVERRULE, SECOND, NEVER, FROZE). A headline with zero ALL-CAPS emphasis words is a miss. Do not write a dry straight-news lead such as "The Trump Justice Department just put Texas on notice...". Avoid vague teaser hooks like "HOLD ON!" or "ARE YOU SERIOUS!?".
+- This is a STORY, not a news article. Paragraph 2 is the opening beat. NEVER open with an inverted-pyramid news lead ("On Friday...", "Officials announced...", "The City Council voted...", "Agriculture Secretary X sent...", "Texas faced a massive backlog..."). Open by setting a scene, a human stake, or an expectation that is about to be flipped. Example opening: "Hours before San Diego's holiday boat parade was set to light up the harbor on December 13, a 40-foot vessel cruised toward the coast off Point Loma covered in Christmas lights."
+- If the source is an X post, retell the story. Do not rewrite the tweet as a news bulletin, and do not flatten it into a dry Justice Department recap.
+- Tell the story in chronological order so each paragraph pulls the reader into the next. Include 2 to 3 short turning-point paragraphs that shift momentum (e.g. "The U.S. Coast Guard was not fooled.", "And that boat was not an isolated case.", "Then the vote came in, 415 to 5, only hours after Trump blocked it.", "But that is not how tonight is ending.").
+- Keep those turning-point beats as their own short paragraphs. Do not bury them inside a longer summary paragraph.
 - Save the sharpest reveal, number, or twist for 60 to 90 percent of the way through.
-- Close on one punchy payoff line or pointed stake, not a dry summary.
-- Direct quotes must be word for word. Paraphrase everything else.
+- Close on one punchy payoff line or pointed stake, not a dry summary. Examples of the right kicker energy: "This time, though, a string of Christmas lights was not enough to slip past the Coast Guard." / "He could have flown home. He chose to stay for dinner instead."
+- Direct quotes must be word for word, except cuss, sexual, and sensitive words inside those quotes still get asterisks.
 - NEVER use an em dash or an en dash. Use periods, commas, or parentheses.
 - NO hashtags. NO emojis. NO outlet credit. NO author credit. NO "according to" a website. NO URLs.
-- Censor profanity and these sensitive words with asterisks: fuck -> f*ck, shit -> sh*t, suicide -> su*cide, bitch -> b*tch. Keep the rest of the word and the original capitalization.
-- Use numerals for numbers. Do not invent a fact that is not in the material.`;
+- Always censor cuss words, sexual words, and sensitive words with asterisks in the headline and the body, including inside direct quotes. Keep the rest of each word and the original capitalization. Examples: sex -> s*x, sexual -> s*xual, sexually -> s*xually, sexuality -> s*xuality, sexes -> s*xes, shit -> sh*t, shitty -> sh*tty, bullshit -> bullsh*t, fuck -> f*ck, fucking -> f*cking, fucked -> f*cked, fucker -> f*cker, motherfucker -> motherf*cker, rape -> r*pe, raped -> r*ped, raping -> r*ping, rapist -> r*pist, rapists -> r*pists, bitch -> b*tch, bitches -> b*tches, bitching -> b*tching, bitchy -> b*tchy, porn -> p*rn, porno -> p*rno, pornography -> p*rnography, pornographic -> p*rnographic, suicide -> su*cide, suicidal -> su*cidal, asshole -> a*shole, dick -> d*ck, pussy -> p*ssy, cunt -> c*nt, whore -> wh*re, slut -> sl*t, prostitute -> pr*stitute, prostitution -> pr*stitution, pedophile -> ped*phile, molest -> mol*st, molested -> mol*sted, molestation -> mol*station. Do the same for similar words and every variation. Never leave those words uncensored.
+- Use numerals for numbers. Do not invent a fact that is not in the material.
+- Match the approved examples' cadence: conversational, specific, and punchy. Do not write a news summary.`;
+
+function fbSourceTitle(item, art) {
+  const title = String(item?.title || '').trim();
+  if (title && title !== 'Reading link…') return title;
+  return String(art?.title || art?.tweet || title || '').trim();
+}
 
 function fbMaterial(item, art) {
   const lines = [];
-  if (item.kind === 'x') lines.push('This source is an X post. The post text below is the full post. Retell it. Do not paste it.');
+  if (item.kind === 'x') lines.push('This source is an X post. The post text below is the full post. Retell it as a Facebook story in the example voice. Do not paste it, and do not rewrite it as a dry news bulletin.');
   else lines.push('This source is a news article. Retell it in your own words. Do not paste it.');
   if (item.src) lines.push('Account or outlet (do not name the outlet or the author in the post): ' + item.src);
   if (item.dateText) lines.push('When it was posted: ' + item.dateText);
-  lines.push('Source title or post text:\n' + (item.title || ''));
+  lines.push('Source title or post text:\n' + (fbSourceTitle(item, art) || ''));
   if (art?.tweet && art.tweet !== item.title) lines.push('Full post:\n' + art.tweet);
   if (item.summary) lines.push('Summary:\n' + item.summary);
   if (art?.description) lines.push('Description:\n' + art.description);
@@ -493,8 +495,21 @@ function fbMaterial(item, art) {
   return lines.join('\n\n').slice(0, 22000);
 }
 
+const fbSig = t => new Set(String(t).toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(w => w.length > 5));
+function fbExamplesFor(item, art) {
+  const h = fbSig([item?.title, art?.title, item?.summary, art?.tweet, ...(art?.paragraphs || []).slice(0, 4)].filter(Boolean).join(' '));
+  const blocks = FB_EXAMPLES.split(/\nEXAMPLE:\n/);
+  const kept = blocks.filter(ex => {
+    const head = ex.replace(/^EXAMPLE \(match[^\n]*\n/, '').split('\n')[0];
+    const headHit = [...fbSig(head)].filter(w => h.has(w)).length;
+    const bodyHit = [...fbSig(ex)].filter(w => h.has(w)).length;
+    return headHit < 2 && bodyHit < 6;
+  });
+  return (kept.length ? kept : blocks).join('\nEXAMPLE:\n');
+}
+
 export function assembleFacebookPrompt(item, art) {
-  return FB_RULES + '\n\n' + FB_EXAMPLES + '\n\nMATERIAL:\n' + fbMaterial(item, art) + '\n\nReturn JSON only.';
+  return FB_RULES + '\n\n' + fbExamplesFor(item, art) + '\n\nMATERIAL:\n' + fbMaterial(item, art) + '\n\nWrite the post as plain text only. No JSON, no labels, no extra commentary.';
 }
 
 function fbRewriteWhy(post, sourceTitle) {
@@ -505,6 +520,12 @@ function fbRewriteWhy(post, sourceTitle) {
   if (post.words < 150) reasons.push('Add the missing turns until you are between 175 and 245 words.');
   if (post.words > 300) reasons.push('Cut to between 175 and 245 words.');
   if (reasons.includes('news lead opening')) reasons.push('Open paragraph 2 on a scene, a human stake, or an expectation about to flip. Do not start with a news lead.');
+  if (reasons.includes('headline missing ALL-CAPS emphasis') || reasons.includes('dry news headline')) {
+    reasons.push('Rewrite line 1 as a concrete story hook with 1 or 2 ALL-CAPS emphasis words, like "the Coast Guard saw RIGHT through it".');
+  }
+  if (reasons.includes('missing turning-point beat')) {
+    reasons.push('Keep 2 or 3 short turning-point paragraphs of their own, like "The U.S. Coast Guard was not fooled."');
+  }
   return { overlap, reasons: [...new Set(reasons)] };
 }
 
@@ -519,35 +540,62 @@ function betterFbPost(next, prev, sourceTitle) {
   return next.words >= 120 ? next : prev;
 }
 
+async function rewriteFacebookHeadline(post, sourceTitle) {
+  const ask = `${FB_RULES}
+
+Rewrite ONLY the hook headline for this American Patriot News post.
+Keep it one original sentence-case line with 1 or 2 ALL-CAPS emphasis words.
+Do not copy this source title: ${sourceTitle.split('\n')[0] || '(none)'}
+Do not write a dry news lead.
+Output only the headline.
+
+CURRENT HEADLINE:
+${post.headline}
+
+POST:
+${post.full}`;
+  try {
+    const raw = await chat([
+      { role: 'system', content: FB_SYSTEM },
+      { role: 'user', content: ask },
+    ], { json: false, temperature: 0.7, max_tokens: 120 });
+    const line = String(raw || '').split('\n').map(s => s.trim()).filter(Boolean)[0] || '';
+    if (!line) return post;
+    return finishPost(line, post.paragraphs, sourceTitle);
+  } catch {
+    return post;
+  }
+}
+
 export async function generateFacebookPost(item, art) {
-  const sourceTitle = [item.title, art?.tweet].filter(Boolean).join('\n');
+  const sourceTitle = [fbSourceTitle(item, art), art?.tweet].filter(Boolean).join('\n');
   const ask = assembleFacebookPrompt(item, art);
-  const once = async extra => {
+  const once = async (extra, temperature = 0.85) => {
     const raw = await chat([
       { role: 'system', content: FB_SYSTEM },
       { role: 'user', content: ask + (extra || '') },
-    ], { json: true, temperature: 0.7, max_tokens: 1800 });
-    const parsed = parseJson(raw) || plainFb(raw);
-    const headline = String(parsed.headline || parsed.hook || '').slice(0, 400);
+    ], { json: false, temperature, max_tokens: 1800 });
+    const parsed = parseFacebookDraft(raw);
+    const headline = String(parsed.headline || '').slice(0, 400);
     const paragraphs = Array.isArray(parsed.paragraphs) ? parsed.paragraphs.map(p => String(p)) : [];
     return finishPost(headline, paragraphs, sourceTitle);
   };
   let post = await once();
   let check = fbRewriteWhy(post, sourceTitle);
   if (check.reasons.length) {
-    const again = await once(`\n\nYour previous draft missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite the whole post as a compact story, not a news summary.`);
+    const again = await once(`\n\nYour previous draft missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite the whole post as a compact story, not a news summary. Line 1 needs 1 or 2 ALL-CAPS emphasis words.`, 0.7);
     post = betterFbPost(again, post, sourceTitle);
     check = fbRewriteWhy(post, sourceTitle);
     if (check.reasons.length) {
-      const last = await once(`\n\nThe last draft still missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite again. Match the example rhythm: hook headline, scene or stake opening, short turning points, late payoff, one kicker line.`);
+      const last = await once(`\n\nThe last draft still missed the spec (${check.reasons.join('; ')}). Headline was: ${post.headline}\nRewrite again. Match the example rhythm: hook headline with ALL-CAPS emphasis, scene or stake opening, short turning points, late payoff, one kicker line.`, 0.65);
       post = betterFbPost(last, post, sourceTitle);
+      check = fbRewriteWhy(post, sourceTitle);
     }
+  }
+  if (check.reasons.some(r => /headline|ALL-CAPS|dry news|copied source/.test(r))) {
+    const headed = await rewriteFacebookHeadline(post, sourceTitle);
+    post = betterFbPost(headed, post, sourceTitle);
   }
   if (!post.headline || post.words < 40) throw new Error('The write-up came back empty. Try Regenerate.');
   return post;
-}
-
-function plainFb(raw) {
-  const lines = String(raw || '').split(/\n+/).map(s => s.replace(/^["\s]+|["\s]+$/g, '').trim()).filter(Boolean);
-  return { headline: lines[0] || '', paragraphs: lines.slice(1) };
 }

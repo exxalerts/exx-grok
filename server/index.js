@@ -180,7 +180,7 @@ function readBody(req, limit) {
     req.on('error', reject);
   });
 }
-const readJson = async req => JSON.parse((await readBody(req, 2e6)).toString('utf8') || '{}');
+const readJson = async req => JSON.parse((await readBody(req, 8e6)).toString('utf8') || '{}');
 
 function setupNotices() {
   const n = [];
