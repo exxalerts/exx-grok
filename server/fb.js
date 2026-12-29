@@ -8,6 +8,7 @@ import * as AI from './ai.js';
 import { cleanUserText, countWords } from './fbstyle.js';
 import { kvGet, kvSet } from './marks.js';
 import * as XSheet from './xsheet.js';
+import * as Bot from './bot.js';
 
 const KV_KEY = 'exx:fb';
 const DAY = 864e5;
@@ -88,7 +89,7 @@ function publicStory(s) {
   };
 }
 function publicDraft(d) {
-  const { extra, ...rest } = d;
+  const { extra, botToken, botTokenExp, ...rest } = d;
   if (rest.posted) rest.posted = normalizePosted(rest.posted);
   return rest;
 }
@@ -132,6 +133,7 @@ function save() {
 }
 
 export async function init(dataDir) {
+  Bot.initTokens(dataDir);
   file = path.join(dataDir, 'fb.json');
   let best = null;
   try { best = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { best = null; }
@@ -320,6 +322,7 @@ function newDraft(story, origin) {
     },
     headline: '', body: '', words: 0,
     status: 'generating', error: '',
+    writer: '', writingWith: '',
     sources: story.url ? [{ url: story.url, title: story.title || story.url, src: story.src || hostOf(story.url), added: Date.now() }] : [],
     images: [],
     picked: [],
@@ -411,50 +414,200 @@ function rememberStory(draft, art) {
   if (art?.url && !story.pubUrl) story.pubUrl = art.url;
 }
 
+function withTimeout(promise, ms, fallback) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise).finally(() => clearTimeout(timer)),
+    new Promise(resolve => { timer = setTimeout(() => resolve(fallback), ms); }),
+  ]);
+}
+
+function collectArticleText(draft, art) {
+  const chunks = [
+    ...(art?.paragraphs || []),
+    ...((art?.coverage?.paragraphs) || []),
+    art?.research || '',
+    art?.tweet || '',
+    draft.notes || '',
+    draft.extra || '',
+    draft.source?.summary || '',
+  ];
+  return Bot.trimArticleText(chunks.filter(Boolean).join('\n\n'));
+}
+
+async function quickMaterial(draft) {
+  const kind = draft.source.kind || 'news';
+  if (kind === 'x') {
+    const tweet = draft.source.title || '';
+    const art = { tweet, paragraphs: [], images: [], image: draft.source.image || '', title: tweet, ok: true };
+    const links = [...tweet.matchAll(/https?:\/\/[^\s)]+/g)].map(m => m[0]).filter(u => !/x\.com|twitter\.com/i.test(u)).slice(0, 1);
+    if (links[0]) {
+      const page = await withTimeout(
+        articleMeta(links[0], { fresh: true, title: tweet.slice(0, 180), src: draft.source.src }).catch(() => null),
+        Bot.articleFetchMs(),
+        null,
+      );
+      if (page) Object.assign(art, page, { tweet });
+    }
+    return art;
+  }
+  const art = await withTimeout(
+    articleMeta(draft.source.pubUrl || draft.source.url, { fresh: false, title: draft.source.title, src: draft.source.src }).catch(() => null),
+    Bot.articleFetchMs(),
+    null,
+  );
+  return art || { paragraphs: [], title: draft.source.title || '', blocked: true };
+}
+
+function applyReadyGraphic(draft) {
+  if (!draft.graphic?.custom && draft.images.length) {
+    draft.graphic = {
+      layout: 'auto', autoFit: true, headlineSize: 105, watermark: true, custom: false, active: 0,
+      photos: draft.images.slice(0, 4).map(i => ({ url: i.url, zoom: 100, panX: 0, panY: 0 })),
+    };
+  }
+}
+
+async function runSiteDraft(draft) {
+  draft.writingWith = 'site';
+  draft.updated = Date.now();
+  save();
+  if (!has.ai) throw Object.assign(new Error('AI key missing.'), { code: 'NO_AI' });
+  const art = await readMaterial(draft);
+  rememberStory(draft, art);
+  applyImages(draft, art);
+  if (!art.ok) {
+    draft.status = 'error';
+    draft.error = art.error || 'Could not read the full source, so no write-up was saved.';
+    draft.writingWith = '';
+    draft.updated = Date.now();
+    save();
+    return;
+  }
+  const post = await AI.generateFacebookPost({
+    title: draft.source.title, src: draft.source.account || draft.source.src, url: draft.source.url,
+    kind: draft.source.kind || 'news', dateText: draft.source.dateText || '',
+    summary: draft.source.summary || '', notes: draft.notes || '', extra: draft.extra || '',
+  }, art);
+  draft.headline = post.headline;
+  draft.body = post.body;
+  draft.words = post.words;
+  draft.status = 'ready';
+  draft.error = '';
+  draft.writer = 'site';
+  draft.writingWith = '';
+  applyReadyGraphic(draft);
+}
+
+async function tryBotDraft(draft) {
+  if (!Bot.botConfigured()) return false;
+  draft.writingWith = 'bot';
+  draft.updated = Date.now();
+  save();
+  let art = {};
+  try { art = await quickMaterial(draft); } catch { art = {}; }
+  rememberStory(draft, art);
+  applyImages(draft, art);
+  const { token } = Bot.issueToken(draft.id);
+  const payload = {
+    draftId: draft.id,
+    storyUrl: draft.source.pubUrl || draft.source.url || '',
+    title: (art?.title || draft.source.title || '').slice(0, 400),
+    articleText: collectArticleText(draft, art),
+    callbackUrl: Bot.callbackUrl(),
+    callbackToken: token,
+  };
+  try {
+    await Bot.postWebhook(payload);
+  } catch (e) {
+    log('bot webhook failed', draft.id, e.message);
+    Bot.dropToken(draft.id);
+    Bot.cancelWait(draft.id);
+    return false;
+  }
+  const arrived = await Bot.waitForCallback(draft.id, Bot.callbackWaitMs());
+  if (draft.status === 'ready' && draft.writer === 'bot') return true;
+  Bot.dropToken(draft.id);
+  if (!arrived) log('bot callback timed out', draft.id);
+  return false;
+}
+
 async function runDraft(draft) {
   draft.status = 'generating';
   draft.error = '';
   draft.headline = '';
   draft.body = '';
   draft.words = 0;
+  draft.writer = '';
+  draft.writingWith = '';
   draft.updated = Date.now();
   save();
   try {
     applyImages(draft, {});
-    if (!has.ai) throw Object.assign(new Error('AI key missing.'), { code: 'NO_AI' });
-    const art = await readMaterial(draft);
-    rememberStory(draft, art);
-    applyImages(draft, art);
-    if (!art.ok) {
-      draft.status = 'error';
-      draft.error = art.error || 'Could not read the full source, so no write-up was saved.';
+    const wrote = await tryBotDraft(draft);
+    if (wrote || (draft.status === 'ready' && draft.writer === 'bot')) {
       draft.updated = Date.now();
       save();
       return;
     }
-    const post = await AI.generateFacebookPost({
-      title: draft.source.title, src: draft.source.account || draft.source.src, url: draft.source.url,
-      kind: draft.source.kind || 'news', dateText: draft.source.dateText || '',
-      summary: draft.source.summary || '', notes: draft.notes || '', extra: draft.extra || '',
-    }, art);
-    draft.headline = post.headline;
-    draft.body = post.body;
-    draft.words = post.words;
-    draft.status = 'ready';
-    draft.error = '';
-    if (!draft.graphic?.custom && draft.images.length) {
-      draft.graphic = {
-        layout: 'auto', autoFit: true, headlineSize: 105, watermark: true, custom: false, active: 0,
-        photos: draft.images.slice(0, 4).map(i => ({ url: i.url, zoom: 100, panX: 0, panY: 0 })),
-      };
-    }
+    draft.writingWith = 'site';
+    draft.updated = Date.now();
+    save();
+    await runSiteDraft(draft);
   } catch (e) {
+    if (draft.status === 'ready' && draft.writer === 'bot') return;
     draft.status = 'error';
     draft.error = e.code === 'NO_AI' ? e.message : (e.message || 'Write-up failed.');
+    draft.writingWith = '';
     log('fb draft failed', draft.id, draft.error);
   }
   draft.updated = Date.now();
   save();
+}
+
+export function applyBotCallback({ draftId, token, headline, body } = {}) {
+  const id = String(draftId || '');
+  const d = state.drafts.find(x => x.id === id);
+  if (!d) throw bad('Draft not found', 404);
+  const check = Bot.consumeToken(id, token);
+  if (!check.ok) throw bad('Invalid callback token', 401);
+  if (d.posted) throw bad('Draft is already posted', 409);
+  if (d.status !== 'generating' || d.writingWith !== 'bot') throw bad('Draft is not waiting for a write-up', 409);
+  const head = cleanUserText(headline).slice(0, 400);
+  const text = cleanUserText(body).slice(0, 8000);
+  if (!head || !text) throw bad('Headline and body are required');
+  d.headline = head;
+  d.body = text;
+  d.words = countWords([d.headline, d.body].filter(Boolean).join('\n\n'));
+  d.status = 'ready';
+  d.error = '';
+  d.writer = 'bot';
+  d.writingWith = '';
+  applyReadyGraphic(d);
+  d.updated = Date.now();
+  save();
+  Bot.notifyCallback(d.id);
+  return publicDraft(d);
+}
+
+export function seedDraft(fields = {}) {
+  const story = {
+    id: String(fields.storyId || 'test-story'),
+    title: String(fields.title || 'Test story headline for a draft'),
+    url: String(fields.url || 'https://example.com/story'),
+    pubUrl: String(fields.url || 'https://example.com/story'),
+    src: 'Test', summary: String(fields.summary || 'Summary text'),
+    image: '', images: [], ts: Date.now(), kind: 'news',
+  };
+  const d = newDraft(story, 'news');
+  if (fields.id) d.id = String(fields.id).slice(0, 40);
+  d.status = fields.status || 'generating';
+  d.writingWith = fields.writingWith || '';
+  d.headline = fields.headline || '';
+  d.body = fields.body || '';
+  state.drafts.unshift(d);
+  save();
+  return publicDraft(d);
 }
 
 function kick(draft) {
@@ -716,6 +869,8 @@ export function removeDraft(id) {
   const i = state.drafts.findIndex(d => d.id === id);
   if (i < 0) throw bad('Draft not found', 404);
   state.drafts.splice(i, 1);
+  Bot.dropToken(id);
+  Bot.cancelWait(id);
   rebuildMarks();
   save();
   return { ok: true, siteMarks: publicMarks() };

@@ -153,7 +153,7 @@ async function loadSheet() {
 function armPoll() {
   clearTimeout(armPoll._t);
   const hot = S.drafts.some(d => d.status === 'generating') || S.fb?.refreshing;
-  armPoll._t = setTimeout(() => { loadFb().catch(() => {}); }, hot ? 1500 : 20000);
+  armPoll._t = setTimeout(() => { loadFb().catch(() => {}); }, hot ? 2000 : 20000);
 }
 
 function draftPostedAccounts(d) {
@@ -255,10 +255,22 @@ function countRow(headline, body) {
     h('span', {}, '150–300'));
 }
 
+function writerLabel(d) {
+  if (d.writer === 'bot') return 'Written by Grok Bot';
+  if (d.writer === 'site') return 'Written by site generator';
+  return '';
+}
+function writingNote(d) {
+  if (d.writingWith === 'bot') return 'Writing with Grok Bot...';
+  if (d.writingWith === 'site') return 'Writing with the site generator...';
+  return 'Generating write-up...';
+}
+
 function draftCard(d) {
   const gen = d.status === 'generating';
   const n = wordsOf(d.headline, d.body);
-  const el = h('article', { class: 'draft-card', 'data-draft': d.id, 'data-status': d.status, 'data-media': draftMediaKey(d) },
+  const wrote = writerLabel(d);
+  const el = h('article', { class: 'draft-card', 'data-draft': d.id, 'data-status': d.status, 'data-writing': d.writingWith || '', 'data-writer': d.writer || '', 'data-media': draftMediaKey(d) },
     h('div', { class: 'draft-top' },
       h('span', { class: 'draft-tag' }, (d.posted ? 'POSTED' : 'DRAFT') + ' · ', h('span', { class: 'draft-ago' }, ago(d.created))),
       h('button', { type: 'button', class: 'btn btn-ghost', 'data-fb-act': 'copy', 'data-id': d.id }, 'Copy')),
@@ -269,8 +281,9 @@ function draftCard(d) {
     gen
       ? h('div', { class: 'gen-box' },
         h('div', { class: 'gen-lines' }, h('i'), h('i'), h('i'), h('i')),
-        h('div', { class: 'gen-note' }, h('span', { class: 'dots' }, h('b'), h('b'), h('b')), 'Generating write-up...'))
+        h('div', { class: 'gen-note' }, h('span', { class: 'dots' }, h('b'), h('b'), h('b')), writingNote(d)))
       : h('textarea', { class: 'draft-body', 'data-field': 'body', placeholder: 'Write-up' }, d.body || ''),
+    !gen && wrote ? h('div', { class: 'writer-label' }, wrote) : null,
     d.error ? h('div', { class: 'note err' }, d.error) : null,
     h('div', { class: 'src-row' },
       h('textarea', { class: 'src-box', rows: '2', 'data-field': 'source', placeholder: 'Link or article text' })),
@@ -342,7 +355,7 @@ function renderDrafts() {
     const typing = focused && /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '');
     const media = draftMediaKey(d);
     if (!el) grid.append(draftCard(d));
-    else if ((el.dataset.status !== d.status || el.dataset.media !== media) && !typing) el.replaceWith(draftCard(d));
+    else if ((el.dataset.status !== d.status || el.dataset.media !== media || el.dataset.writing !== (d.writingWith || '') || el.dataset.writer !== (d.writer || '')) && !typing) el.replaceWith(draftCard(d));
     else if (!focused && el.dataset.status === 'ready' && d.status === 'ready') {
       const agoEl = el.querySelector('.draft-ago');
       if (agoEl) agoEl.textContent = ago(d.created);

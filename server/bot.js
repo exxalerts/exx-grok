@@ -1,0 +1,155 @@
+// Signed webhook + one-time callback tokens for Grok Bot Facebook write-ups.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cfg } from './env.js';
+import { timingEqual } from './auth.js';
+
+export const ARTICLE_TEXT_MAX = 15000;
+
+const tokens = new Map(); // draftId -> { token, exp }
+const waiters = new Map(); // draftId -> { resolve, timer }
+let tokenFile = '';
+let lastOrigin = '';
+
+const numEnv = (k, d) => {
+  const n = Number(process.env[k]);
+  return Number.isFinite(n) && n > 0 ? n : d;
+};
+
+export const tokenTtlMs = () => numEnv('BOT_TOKEN_TTL_MS', 15 * 60e3);
+export const callbackWaitMs = () => numEnv('BOT_CALLBACK_WAIT_MS', 120000);
+export const articleFetchMs = () => numEnv('BOT_ARTICLE_FETCH_MS', 6000);
+
+export function botConfigured() {
+  return !!(cfg.botWebhookUrl && cfg.botWebhookSecret);
+}
+
+export function signBody(secret, rawBody, t = Math.floor(Date.now() / 1000)) {
+  const body = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''), 'utf8');
+  const payload = Buffer.concat([Buffer.from(String(t) + '.', 'utf8'), body]);
+  const v1 = crypto.createHmac('sha256', String(secret || '')).update(payload).digest('hex');
+  return { t, v1, header: `t=${t},v1=${v1}` };
+}
+
+export function rememberOrigin(req) {
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim()
+    || (req?.socket?.encrypted ? 'https' : 'http');
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').split(',')[0].trim();
+  if (host) lastOrigin = proto + '://' + host;
+}
+
+export function callbackUrl() {
+  const env = String(cfg.publicUrl || '').replace(/\/+$/, '');
+  const origin = env || lastOrigin || `http://127.0.0.1:${cfg.port}`;
+  return origin.replace(/\/+$/, '') + '/api/bot-post';
+}
+
+function saveTokens() {
+  if (!tokenFile) return;
+  const obj = {};
+  for (const [id, rec] of tokens) {
+    if (rec?.token && rec.exp > Date.now()) obj[id] = { token: rec.token, exp: rec.exp };
+  }
+  try { fs.writeFileSync(tokenFile, JSON.stringify(obj)); } catch { /* disk is best effort */ }
+}
+
+export function initTokens(dataDir) {
+  tokenFile = path.join(dataDir, 'bot-tokens.json');
+  tokens.clear();
+  try {
+    const raw = JSON.parse(fs.readFileSync(tokenFile, 'utf8'));
+    const now = Date.now();
+    for (const [id, rec] of Object.entries(raw || {})) {
+      if (rec?.token && Number(rec.exp) > now) tokens.set(id, { token: String(rec.token), exp: Number(rec.exp) });
+    }
+  } catch { /* first run */ }
+}
+
+export function issueToken(draftId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  const exp = Date.now() + tokenTtlMs();
+  tokens.set(String(draftId), { token, exp });
+  saveTokens();
+  return { token, exp };
+}
+
+export function dropToken(draftId) {
+  tokens.delete(String(draftId));
+  saveTokens();
+}
+
+export function consumeToken(draftId, given) {
+  const id = String(draftId || '');
+  const rec = tokens.get(id);
+  const incoming = String(given || '');
+  if (!rec) {
+    timingEqual(incoming || 'x', 'y');
+    return { ok: false, reason: 'missing' };
+  }
+  if (Date.now() > rec.exp) {
+    tokens.delete(id);
+    saveTokens();
+    timingEqual(incoming || 'x', rec.token);
+    return { ok: false, reason: 'expired' };
+  }
+  if (!timingEqual(incoming, rec.token)) return { ok: false, reason: 'mismatch' };
+  tokens.delete(id);
+  saveTokens();
+  return { ok: true };
+}
+
+export function waitForCallback(draftId, ms = callbackWaitMs()) {
+  const id = String(draftId);
+  cancelWait(id);
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      waiters.delete(id);
+      resolve(false);
+    }, ms);
+    waiters.set(id, {
+      resolve: ok => {
+        clearTimeout(timer);
+        waiters.delete(id);
+        resolve(!!ok);
+      },
+    });
+  });
+}
+
+export function notifyCallback(draftId) {
+  const w = waiters.get(String(draftId));
+  if (w) w.resolve(true);
+}
+
+export function cancelWait(draftId) {
+  const w = waiters.get(String(draftId));
+  if (w) w.resolve(false);
+}
+
+export async function postWebhook(payload) {
+  if (!botConfigured()) throw new Error('Bot webhook is not configured.');
+  const raw = Buffer.from(JSON.stringify(payload), 'utf8');
+  const { header } = signBody(cfg.botWebhookSecret, raw);
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const r = await fetch(cfg.botWebhookUrl, {
+      method: 'POST',
+      signal: ctl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Exx-Signature': header,
+      },
+      body: raw,
+    });
+    if (!r.ok) throw new Error('Bot webhook HTTP ' + r.status);
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function trimArticleText(text) {
+  return String(text || '').replace(/\u0000/g, '').trim().slice(0, ARTICLE_TEXT_MAX);
+}
