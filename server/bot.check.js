@@ -108,6 +108,24 @@ function hmacHex(secret, t, raw) {
   try { FB.applyBotCallback({ draftId: 'cb1', token, headline: 'Again', body: 'Nope' }); }
   catch (e) { reused = e.code === 401; }
   check(reused, 'apply rejects reused token');
+
+  FB.seedDraft({ id: 'late1', status: 'error', writingWith: '', lastRun: 'bot' });
+  const lateTok = issueToken('late1');
+  const late = FB.applyBotCallback({
+    draftId: 'late1',
+    token: lateTok.token,
+    headline: 'Late callback still LANDS',
+    body: 'The bot finished after the wait.\n\nThe write-up still belongs on the draft.',
+  });
+  check(late.status === 'ready' && late.writer === 'bot', 'late callback after timeout error is accepted');
+  check(late.headline === 'Late callback still LANDS', 'late callback stores the bot headline');
+
+  FB.seedDraft({ id: 'late-site', status: 'error', writingWith: '', lastRun: '' });
+  const siteTok = issueToken('late-site');
+  let siteLate = false;
+  try { FB.applyBotCallback({ draftId: 'late-site', token: siteTok.token, headline: 'Nope', body: 'Should stay rejected.' }); }
+  catch (e) { siteLate = e.code === 409; }
+  check(siteLate, 'error draft whose last run was not the bot rejects a callback');
 }
 
 function readReq(req) {
@@ -337,8 +355,19 @@ async function api(base, cookie, pathName, body) {
         const d = (listed.data.drafts || []).find(x => x.id === draftId);
         return d && d.status !== 'generating' ? d : false;
       }, 12000, 'fallback after webhook fail');
-      check(done.writingWith !== 'bot', 'webhook failure leaves bot writing state');
-      check(done.writer === 'site' || /AI key missing|Could not read|Write-up failed/i.test(done.error || ''), 'webhook failure falls back to site generator');
+      check(done.status === 'error', 'webhook failure ends in error');
+      check(done.writingWith !== 'bot' && done.writingWith !== 'site', 'webhook failure clears writing state');
+      check(done.writer !== 'site' && done.writer !== 'bot', 'webhook failure does not write with the site generator');
+      check(!done.headline && !done.body, 'webhook failure leaves no site write-up');
+      check(done.error === "Grok Bot didn't finish this write-up. Tap Generate post to try again.", 'webhook failure asks to retry the bot');
+      check(!!done.source?.url, 'webhook failure keeps the source link');
+
+      hookMode = 'hold';
+      seen.length = 0;
+      const retry = await api(base, cookie, '/api/fb/drafts/regenerate', { id: draftId });
+      check(retry.status === 200 && retry.data.draft?.status === 'generating', 'Generate retries the bot path');
+      const retryHit = await waitFor(() => seen.find(s => s.payload.draftId === draftId), 6000, 'retry webhook payload');
+      check(!!retryHit.payload.callbackToken, 'retry issues a bot callback token');
     });
 
     await withApp({
@@ -359,7 +388,26 @@ async function api(base, cookie, pathName, body) {
         const d = (listed.data.drafts || []).find(x => x.id === draftId);
         return d && d.status !== 'generating' ? d : false;
       }, 12000, 'fallback after callback timeout');
-      check(done.writer === 'site' || /AI key missing|Could not read|Write-up failed/i.test(done.error || ''), 'missing callback falls back to site generator');
+      check(done.status === 'error', 'missing callback ends in error');
+      check(done.writer !== 'site' && done.writer !== 'bot', 'missing callback does not write with the site generator');
+      check(!done.headline && !done.body, 'missing callback leaves no site write-up');
+      check(done.error === "Grok Bot didn't finish this write-up. Tap Generate post to try again.", 'missing callback asks to retry the bot');
+      check(done.writingWith !== 'bot' && done.writingWith !== 'site', 'missing callback clears writing state');
+
+      const late = await fetch(base + '/api/bot-post', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          draftId,
+          token: timeoutHit.payload.callbackToken,
+          headline: 'The court just BLOCKED that map',
+          body: 'The filing landed after midnight.\n\nThen the court stepped in.',
+        }),
+      });
+      const lateBody = await late.json().catch(() => ({}));
+      check(late.status === 200 && lateBody.draft?.writer === 'bot', 'late callback after timeout is accepted');
+      check(lateBody.draft?.status === 'ready', 'late callback marks the draft ready');
+      check(lateBody.draft?.headline === 'The court just BLOCKED that map', 'late callback stores the bot headline');
     });
 
     await withApp({
@@ -376,8 +424,11 @@ async function api(base, cookie, pathName, body) {
         const d = (listed.data.drafts || []).find(x => x.id === draftId);
         return d && d.status !== 'generating' ? d : false;
       }, 12000, 'fallback missing env');
-      check(done.writer !== 'bot', 'missing env does not claim a bot write-up');
-      check(done.writer === 'site' || /AI key missing|Could not read|Write-up failed/i.test(done.error || ''), 'missing env falls back to site generator');
+      check(done.status === 'error', 'missing env ends in error');
+      check(done.writer !== 'bot' && done.writer !== 'site', 'missing env does not claim a site or bot write-up');
+      check(!done.headline && !done.body, 'missing env leaves no site write-up');
+      check(done.error === "Grok Bot isn't connected.", 'missing env reports that Grok Bot is not connected');
+      check(done.writingWith !== 'bot' && done.writingWith !== 'site', 'missing env clears writing state');
     });
   } finally {
     hook.close();
