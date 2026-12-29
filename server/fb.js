@@ -531,14 +531,14 @@ async function tryBotDraft(draft) {
   applyImages(draft, art);
   if (botCopyReady(draft)) return true;
   const { token } = Bot.issueToken(draft.id);
-  const payload = {
+  const payload = Bot.packWebhookPayload({
     draftId: draft.id,
+    callbackUrl: Bot.callbackUrl(),
+    callbackToken: token,
     storyUrl: draft.source.pubUrl || draft.source.url || '',
     title: (art?.title || draft.source.title || '').slice(0, 400),
     articleText: collectArticleText(draft, art),
-    callbackUrl: Bot.callbackUrl(),
-    callbackToken: token,
-  };
+  });
   const waiting = Bot.waitForCallback(draft.id, Bot.callbackWaitMs());
   try {
     await Bot.postWebhook(payload);

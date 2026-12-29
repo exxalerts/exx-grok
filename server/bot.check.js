@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { signBody, issueToken, consumeToken, initTokens, dropToken } from './bot.js';
+import { signBody, issueToken, consumeToken, initTokens, dropToken, packWebhookPayload, WEBHOOK_BODY_MAX } from './bot.js';
 import * as FB from './fb.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,6 +31,28 @@ function hmacHex(secret, t, raw) {
   check(bufSigned.v1 === expected, 'HMAC uses the exact raw body bytes');
   const other = signBody(secret, raw + ' ', t);
   check(other.v1 !== expected, 'HMAC changes when the body bytes change');
+}
+
+// ---- webhook payload always carries callback fields, even with a long article ----
+{
+  const longText = ('Daily Wire paragraph about the story. ').repeat(200);
+  const packed = packWebhookPayload({
+    draftId: 'dmy99nszuf2talw',
+    storyUrl: 'https://www.dailywire.com/news/example',
+    title: 'How Gavin Newsom Cozied Up To Foreign Leader Who Strapped Cuba With Hundred s Of Drones',
+    articleText: longText,
+    callbackUrl: 'https://exx-grok.onrender.com/api/bot-post',
+    callbackToken: 'tok_' + 'a'.repeat(60),
+  });
+  const raw = JSON.stringify(packed);
+  check(!!packed.callbackUrl && !!packed.callbackToken, 'packed webhook keeps callback fields');
+  check(raw.indexOf('"callbackUrl"') < raw.indexOf('"articleText"'), 'callbackUrl is serialized before articleText');
+  check(raw.indexOf('"callbackToken"') < raw.indexOf('"articleText"'), 'callbackToken is serialized before articleText');
+  check(Buffer.byteLength(raw) <= WEBHOOK_BODY_MAX, 'packed webhook stays under the bot body cap');
+  let missing = false;
+  try { packWebhookPayload({ draftId: 'd1', storyUrl: 'https://example.com', title: 'T', articleText: 'Body' }); }
+  catch { missing = true; }
+  check(missing, 'packer rejects a webhook without callback fields');
 }
 
 // ---- tokens ----
@@ -230,6 +252,8 @@ async function api(base, cookie, pathName, body) {
       check(hit.ok, 'webhook signature verified');
       check(hit.payload.callbackUrl === `${base}/api/bot-post`, 'callback URL is absolute on this site');
       check(!!hit.payload.callbackToken, 'callback token sent');
+      check(hit.raw.indexOf('"callbackUrl"') < hit.raw.indexOf('"articleText"'), 'from-news webhook puts callbackUrl before articleText');
+      check(seen.every(s => s.payload.callbackUrl && s.payload.callbackToken), 'every from-news webhook send carries callback fields');
       check(hit.payload.storyUrl.includes('example.com'), 'story URL sent');
       check(typeof hit.payload.articleText === 'string', 'articleText sent');
 
@@ -280,6 +304,7 @@ async function api(base, cookie, pathName, body) {
       });
       const draftId = started.data.draft.id;
       const hit = await waitFor(() => seen.find(s => s.payload.draftId === draftId), 6000, 'expired webhook');
+      check(!!hit.payload.callbackUrl && !!hit.payload.callbackToken, 'expired-token webhook still carries callback fields');
       await sleep(900);
       const expired = await fetch(base + '/api/bot-post', {
         method: 'POST',
@@ -305,6 +330,8 @@ async function api(base, cookie, pathName, body) {
         item: { title: 'Governor vetoes the spending bill after a floor fight', url: 'https://example.com/fallback-fail', summary: 'Floor fight.', src: 'Test' },
       });
       const draftId = started.data.draft.id;
+      const failHit = await waitFor(() => seen.find(s => s.payload.draftId === draftId), 6000, 'failed webhook payload');
+      check(!!failHit.payload.callbackUrl && !!failHit.payload.callbackToken, 'failed webhook send still carried callback fields');
       const done = await waitFor(async () => {
         const listed = await api(base, cookie, '/api/fb');
         const d = (listed.data.drafts || []).find(x => x.id === draftId);
@@ -325,7 +352,8 @@ async function api(base, cookie, pathName, body) {
         item: { title: 'Court blocks the map after a midnight filing downtown', url: 'https://example.com/fallback-timeout', summary: 'Midnight filing.', src: 'Test' },
       });
       const draftId = started.data.draft.id;
-      await waitFor(() => seen.find(s => s.payload.draftId === draftId), 6000, 'timeout webhook');
+      const timeoutHit = await waitFor(() => seen.find(s => s.payload.draftId === draftId), 6000, 'timeout webhook');
+      check(!!timeoutHit.payload.callbackUrl && !!timeoutHit.payload.callbackToken, 'timeout webhook send carried callback fields');
       const done = await waitFor(async () => {
         const listed = await api(base, cookie, '/api/fb');
         const d = (listed.data.drafts || []).find(x => x.id === draftId);
@@ -395,6 +423,7 @@ async function api(base, cookie, pathName, body) {
       const liveHook = http.createServer(async (req, res) => {
         const raw = await readReq(req);
         lastPayload = JSON.parse(raw.toString('utf8') || '{}');
+        check(!!lastPayload.callbackUrl && !!lastPayload.callbackToken, 'link webhook send carries callback fields');
         res.writeHead(202); res.end('ok');
         setTimeout(async () => {
           const r = await fetch(base + '/api/bot-post', {
@@ -438,6 +467,83 @@ async function api(base, cookie, pathName, body) {
         check(listed?.headline === MANUAL, 'saved headline stays intact after the late fetch window');
       } finally {
         liveHook.close();
+      }
+    });
+  } finally {
+    article.close();
+  }
+}
+
+// ---- long link article still sends callbackUrl and callbackToken ----
+{
+  const secret = 'long-article-secret';
+  const hookPort = 19100 + Math.floor(Math.random() * 400);
+  const articlePort = 19600 + Math.floor(Math.random() * 300);
+  const seen = [];
+  const article = http.createServer((_req, res) => {
+    const paras = Array.from({ length: 18 }, (_, i) => `<p>Paragraph ${i + 1}. ${'The governor met the foreign leader and the drone shipments kept coming. '.repeat(8)}</p>`).join('');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(`<!doctype html><html><head>
+      <meta property="og:title" content="How Gavin Newsom Cozied Up To Foreign Leader Who Strapped Cuba With Hundred s Of Drones">
+      <title>How Gavin Newsom Cozied Up To Foreign Leader Who Strapped Cuba With Hundred s Of Drones</title>
+      </head><body><article>${paras}</article></body></html>`);
+  });
+  await listen(article, articlePort);
+  try {
+    await withApp({
+      EXX_BOT_WEBHOOK_URL: `http://127.0.0.1:${hookPort}/hook`,
+      EXX_BOT_WEBHOOK_SECRET: secret,
+      BOT_CALLBACK_WAIT_MS: '8000',
+      BOT_ARTICLE_FETCH_MS: '4000',
+    }, async ({ base, cookie }) => {
+      const hook = http.createServer(async (req, res) => {
+        const raw = await readReq(req);
+        let payload = {};
+        try { payload = JSON.parse(raw.toString('utf8') || '{}'); } catch { payload = {}; }
+        seen.push({ payload, raw: raw.toString('utf8') });
+        res.writeHead(202); res.end('ok');
+        setTimeout(async () => {
+          await fetch(base + '/api/bot-post', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              draftId: payload.draftId,
+              token: payload.callbackToken,
+              headline: 'The governor just KEPT courting that foreign leader',
+              body: 'The meetings were already on the calendar.\n\nThen the drone shipments came up.',
+            }),
+          }).catch(() => {});
+        }, 80);
+      });
+      await listen(hook, hookPort);
+      try {
+        const started = await api(base, cookie, '/api/fb/link', {
+          url: `http://127.0.0.1:${articlePort}/long-story`,
+          text: '',
+        });
+        check(started.status === 200 && started.data.draft?.id, 'long-article link draft created');
+        const draftId = started.data.draft.id;
+        const hit = await waitFor(() => seen.find(s => s.payload.draftId === draftId), 8000, 'long-article webhook');
+        check(!!hit.payload.callbackUrl && !!hit.payload.callbackToken, 'long-article webhook carries callback fields');
+        check(hit.payload.callbackUrl === `${base}/api/bot-post`, 'long-article callback URL is absolute');
+        check(hit.raw.indexOf('"callbackUrl"') < hit.raw.indexOf('"articleText"'), 'long-article webhook puts callbackUrl before articleText');
+        check(hit.raw.indexOf('"callbackToken"') < hit.raw.indexOf('"articleText"'), 'long-article webhook puts callbackToken before articleText');
+        check(Buffer.byteLength(hit.raw) <= WEBHOOK_BODY_MAX, 'long-article webhook stays under the bot body cap');
+        check((hit.payload.articleText || '').length > 500, 'long-article webhook still includes article text');
+        check(seen.every(s => s.payload.callbackUrl && s.payload.callbackToken), 'every long-article webhook send carries callback fields');
+        await waitFor(async () => {
+          const listed = await api(base, cookie, '/api/fb');
+          const d = (listed.data.drafts || []).find(x => x.id === draftId);
+          return d && d.status === 'ready' ? d : false;
+        }, 8000, 'long-article bot ready');
+
+        const regen = await api(base, cookie, '/api/fb/drafts/regenerate', { id: draftId });
+        check(regen.status === 200, 'regenerate accepted');
+        const second = await waitFor(() => seen.filter(s => s.payload.draftId === draftId).length >= 2 ? seen.filter(s => s.payload.draftId === draftId) : false, 8000, 'regenerate webhook');
+        check(second.every(s => s.payload.callbackUrl && s.payload.callbackToken), 'regenerate webhook send carries callback fields');
+        check(second[0].payload.callbackToken !== second[1].payload.callbackToken, 'regenerate issues a new callback token');
+      } finally {
+        hook.close();
       }
     });
   } finally {
