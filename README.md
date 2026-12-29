@@ -154,7 +154,7 @@ The included `Dockerfile` and `render.yaml` are set up for [Render](https://rend
 **Important limits of Render's free plan (checked Nov 23, 2026):**
 - The app **goes to sleep after 15 minutes** with no visitors. The next person waits about a minute for it to wake. While it is asleep, the 10-minute refresh timers do not run, so the news and X feed are stale until someone opens it again.
 - Each workspace gets **750 free hours per month**. If the app stays awake all month (~720–744 hours) you can bump into that cap and it will pause until the next month.
-- Files on disk are wiped when it sleeps or restarts. That is fine; the app can rebuild its cache.
+- Files on disk are wiped when it sleeps or restarts. News caches can rebuild, but Post Drafts cannot. Hosted copies need a persistent disk (paid web service) mounted at `/app/data` with `DATA_DIR=/app/data`.
 
 **Steps:**
 
@@ -166,7 +166,8 @@ The included `Dockerfile` and `render.yaml` are set up for [Render](https://rend
    - `SESSION_SECRET` — a long random string (only needed when `APP_PASSWORD` is set)
    - `AI_API_KEY`
    - `X_BEARER_TOKEN`, `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`
-5. Deploy. When it finishes, Render gives you a link like `https://exx-grok.onrender.com`. That is the link you share. If you set a password, send it in a separate message, not in the same place as the link if you can help it.
+5. Attach a persistent disk to the web service: mount path `/app/data`, size 1 GB. Set `DATA_DIR=/app/data`. Without that disk, a deploy or restart wipes Post Drafts, uploaded photos, and attached graphics.
+6. Deploy. When it finishes, Render gives you a link like `https://exx-grok.onrender.com`. That is the link you share. If you set a password, send it in a separate message, not in the same place as the link if you can help it.
 
 To run it only on your Mac instead, see "Other hosting options" in the notes that came with this build, or keep using http://localhost:5177.
 
