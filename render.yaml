@@ -43,3 +43,7 @@ services:
         value: "0"
       - key: DRY_RUN
         value: "0"
+      - key: EXX_BOT_WEBHOOK_URL
+        sync: false
+      - key: EXX_BOT_WEBHOOK_SECRET
+        sync: false
