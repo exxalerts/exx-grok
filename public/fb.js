@@ -42,12 +42,56 @@ function writeLocal() {
   } catch { /* private mode or quota */ }
 }
 
+function draftFieldEditing(el) {
+  const ae = document.activeElement;
+  return !!(el && ae && el.contains(ae) && ae.tagName === 'TEXTAREA');
+}
+function draftCardBusy(el) {
+  if (!el) return false;
+  if (el.dataset.dirty === '1' || el.dataset.saving === '1') return true;
+  return draftFieldEditing(el);
+}
+function anyDraftBusy() {
+  return [...document.querySelectorAll('#b-drafts [data-draft]')].some(draftCardBusy);
+}
+function captureDraftView() {
+  const ae = document.activeElement;
+  const card = ae && ae.closest ? ae.closest('[data-draft]') : null;
+  const view = { x: window.scrollX, y: window.scrollY, draft: '', field: '', start: null, end: null, top: 0, left: 0 };
+  if (!card || !ae) return view;
+  view.draft = card.dataset.draft || '';
+  view.field = ae.dataset?.field || '';
+  if ('selectionStart' in ae) {
+    view.start = ae.selectionStart;
+    view.end = ae.selectionEnd;
+    view.top = ae.scrollTop;
+    view.left = ae.scrollLeft;
+  }
+  return view;
+}
+function restoreDraftView(view) {
+  if (!view) return;
+  if (view.draft && view.field) {
+    const card = document.querySelector(`[data-draft="${CSS.escape(view.draft)}"]`);
+    const el = card?.querySelector(`[data-field="${view.field}"]`);
+    if (el) {
+      if (document.activeElement !== el) el.focus({ preventScroll: true });
+      if (view.start != null && 'selectionStart' in el) {
+        try { el.setSelectionRange(view.start, view.end); } catch { /* ignore */ }
+        el.scrollTop = view.top;
+        el.scrollLeft = view.left;
+      }
+    }
+  }
+  if (window.scrollX !== view.x || window.scrollY !== view.y) window.scrollTo(view.x, view.y);
+}
+
 function mergeDrafts(list) {
   const prev = new Map(S.drafts.map(d => [d.id, d]));
   S.drafts = (list || []).map(n => {
     const old = prev.get(n.id);
     const card = document.querySelector(`[data-draft="${CSS.escape(n.id)}"]`);
-    if (old && (card?.dataset.dirty === '1' || card?.dataset.saving === '1')) {
+    if (old && (draftCardBusy(card) || card?.dataset.dirty === '1' || card?.dataset.saving === '1')) {
       n.headline = old.headline; n.body = old.body;
     }
     return n;
@@ -70,9 +114,11 @@ async function loadFb() {
   S.stories = data.stories || [];
   mergeDrafts(data.drafts || []);
   writeLocal();
+  const view = captureDraftView();
   renderStories();
   renderDrafts();
   renderPostedBtn();
+  restoreDraftView(view);
   armPoll();
 }
 async function loadSheet() {
@@ -120,7 +166,9 @@ function sheetCard(item) {
       postedBtn(item)));
 }
 
+let sheetSig = { x4: '', x36: '' };
 function renderSheet() {
+  const editing = anyDraftBusy();
   for (const which of ['x4', 'x36']) {
     const pack = S.sheet?.[which] || { items: [], error: '' };
     const items = (pack.items || []).filter(it => matchQ(`${it.title} ${it.account} ${it.dateText}`));
@@ -132,6 +180,9 @@ function renderSheet() {
     if (note) note.textContent = pack.updated ? 'Updated ' + ago(pack.updated) : '';
     if (msg) msg.textContent = pack.error ? 'Last sheet read failed: ' + pack.error : '';
     if (!body) continue;
+    const sig = items.map(it => [it.id, it.rank, it.title, it.impressions, it.likes, it.url].join(':')).join('|') + '|' + (S.q || '') + '|' + (pack.error || '');
+    if ((editing && body.childElementCount) || (sig === sheetSig[which] && body.childElementCount)) continue;
+    sheetSig[which] = sig;
     body.replaceChildren(...(items.length ? items.map(sheetCard) : [h('div', { class: 'empty' }, S.q || window.__exx?.q ? 'No posts match your filter.' : 'No rows from the sheet yet.')]));
   }
   paintAllPosted();
@@ -158,6 +209,7 @@ function storyCard(s) {
       postedBtn(s)));
 }
 
+let storiesSig = '';
 function renderStories() {
   const body = qs('#b-fb');
   if (!body) return;
@@ -165,6 +217,12 @@ function renderStories() {
   qs('#n-fb').textContent = String(S.stories.length);
   const msg = qs('#m-fb');
   if (msg) msg.textContent = S.fb?.error ? S.fb.error : (S.fb?.status || '');
+  const sig = items.map(s => [s.id, s.title, s.summary, s.image, s.ts, s.src, s.tag, s.who].join(':')).join('|') + '|' + (S.q || '') + '|' + (S.fb?.error || '') + '|' + (S.fb?.status || '');
+  if ((anyDraftBusy() && body.childElementCount) || (sig === storiesSig && body.childElementCount)) {
+    paintAllPosted();
+    return;
+  }
+  storiesSig = sig;
   body.replaceChildren(...(items.length ? items.map(storyCard) : [h('div', { class: 'empty' }, 'No Facebook stories yet.')]));
   for (const img of body.querySelectorAll('.pic img')) img.addEventListener('error', () => img.parentElement.remove());
   paintAllPosted();
@@ -255,40 +313,72 @@ function paintCount(card) {
   const head = card.querySelector('.draft-headline')?.value || '';
   const body = card.querySelector('.draft-body')?.value || '';
   const n = wordsOf(head, body);
-  let row = card.querySelector('.word-row');
+  const row = card.querySelector('.word-row');
   if (!row) return;
-  row.replaceWith(countRow(head, body));
+  const badge = row.querySelector('.word-badge');
+  const label = rangeOf(n);
+  if (badge) {
+    badge.className = 'word-badge ' + rangeCls(n);
+    badge.textContent = n + (n === 1 ? ' word' : ' words');
+    const left = badge.parentElement;
+    if (left) left.replaceChildren(badge, document.createTextNode(label ? ' · ' + label : ''));
+  } else {
+    row.replaceChildren(...countRow(head, body).childNodes);
+  }
 }
 
 function draftMediaKey(d) {
-  return [(d.images || []).map(i => i.id).join(','), (d.picked || []).join(','), d.graphic?.preview || d.graphic?.thumb ? '1' : '0', (d.graphic?.preview || d.graphic?.thumb || '').length, d.graphic?.maker || '', d.graphic?.makerState?.text || '', d.updated || 0, d.headline || '', d.source?.title || ''].join('|');
+  return [(d.images || []).map(i => i.id).join(','), (d.picked || []).join(','), d.graphic?.preview || d.graphic?.thumb ? '1' : '0', (d.graphic?.preview || d.graphic?.thumb || '').length, d.graphic?.maker || '', d.graphic?.makerMode || ''].join('|');
+}
+
+function syncDraftMedia(el, d) {
+  const row = el.querySelector('.thumb-row');
+  if (row) row.replaceWith(photoRow(d));
+  const oldThumb = el.querySelector('.g-thumb');
+  const src = d.graphic?.preview || d.graphic?.thumb || '';
+  if (src) {
+    const btn = h('button', { type: 'button', class: 'g-thumb', 'data-fb-act': 'edit-graphic', 'data-id': d.id }, h('img', { src, alt: '' }));
+    if (oldThumb) oldThumb.replaceWith(btn);
+    else el.querySelector('.draft-actions')?.before(btn);
+  } else if (oldThumb) oldThumb.remove();
+  el.dataset.media = draftMediaKey(d);
+}
+
+function reorderDrafts(grid, active) {
+  if (anyDraftBusy()) return;
+  let anchor = [...grid.children].find(el => el.dataset?.draft) || null;
+  for (const d of active) {
+    const el = grid.querySelector(`[data-draft="${CSS.escape(d.id)}"]`);
+    if (!el) continue;
+    if (el !== anchor) grid.insertBefore(el, anchor);
+    anchor = el.nextElementSibling;
+    while (anchor && !anchor.dataset?.draft) anchor = anchor.nextElementSibling;
+  }
 }
 
 function renderDrafts() {
   const grid = qs('#b-drafts');
   if (!grid) return;
+  const view = captureDraftView();
   const active = S.drafts.filter(d => !d.posted).sort((a, b) => (b.created || 0) - (a.created || 0));
   qs('#n-drafts').textContent = String(active.length);
-  if (!active.length) { grid.replaceChildren(h('div', { class: 'empty' }, 'No drafts yet.')); return; }
+  if (!active.length) { grid.replaceChildren(h('div', { class: 'empty' }, 'No drafts yet.')); restoreDraftView(view); return; }
   grid.querySelector('.empty')?.remove();
   for (const d of active) {
     const el = grid.querySelector(`[data-draft="${CSS.escape(d.id)}"]`);
-    const focused = el && el.contains(document.activeElement);
-    const typing = focused && /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '');
-    const dirty = el?.dataset.dirty === '1' || el?.dataset.saving === '1';
+    const busy = draftCardBusy(el);
     const media = draftMediaKey(d);
     if (!el) grid.append(draftCard(d));
-    else if ((el.dataset.status !== d.status || el.dataset.media !== media || el.dataset.writing !== (d.writingWith || '') || el.dataset.writer !== (d.writer || '')) && !typing && !dirty) el.replaceWith(draftCard(d));
-    else if (!focused && el.dataset.status === 'ready' && d.status === 'ready') {
+    else if (!busy && (el.dataset.status !== d.status || el.dataset.media !== media || el.dataset.writing !== (d.writingWith || '') || el.dataset.writer !== (d.writer || ''))) el.replaceWith(draftCard(d));
+    else if (busy && el.dataset.media !== media) syncDraftMedia(el, d);
+    else if (!busy && el.dataset.status === 'ready' && d.status === 'ready') {
       const agoEl = el.querySelector('.draft-ago');
       if (agoEl) agoEl.textContent = ago(d.created);
     }
   }
   for (const el of [...grid.querySelectorAll('[data-draft]')]) if (!active.some(d => d.id === el.dataset.draft)) el.remove();
-  for (const d of active) {
-    const el = grid.querySelector(`[data-draft="${CSS.escape(d.id)}"]`);
-    if (el) grid.appendChild(el);
-  }
+  reorderDrafts(grid, active);
+  restoreDraftView(view);
 }
 
 function renderPostedBtn() {
@@ -461,7 +551,7 @@ async function refreshCol(col) {
   const buttons = [...document.querySelectorAll(`.col-refresh[data-col="${col}"]`)];
   buttons.forEach(b => { b.classList.add('spinning'); b.disabled = true; });
   try {
-    if (col === 'facebook') { S.fb = await api('/api/fb/refresh', { method: 'POST', body: {} }); S.stories = S.fb.stories || []; mergeDrafts(S.fb.drafts || []); renderStories(); renderDrafts(); toast('Facebook Posts refreshed'); }
+    if (col === 'facebook') { S.fb = await api('/api/fb/refresh', { method: 'POST', body: {} }); S.stories = S.fb.stories || []; mergeDrafts(S.fb.drafts || []); const view = captureDraftView(); renderStories(); renderDrafts(); restoreDraftView(view); toast('Facebook Posts refreshed'); }
     else {
       S.sheet = await api('/api/xsheet/refresh', { method: 'POST', body: { which: col } });
       renderSheet();
